@@ -49,5 +49,8 @@ flutter {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
+    // 1.17.0 起提供 setRequestPromotedOngoing / setShortCriticalText
+    // (Android 16 实况通知);该版本要求 compileSdk >= 36、AGP >= 8.9.1。
+    // 不要升到 1.19.x:它要求 compileSdk 37。
+    implementation("androidx.core:core-ktx:1.17.0")
 }

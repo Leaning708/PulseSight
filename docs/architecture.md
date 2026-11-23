@@ -150,6 +150,79 @@ Windows 子进程要点:
 - NotificationCompat 持续通知(setOngoing + setOnlyAlertOnce),channel `heart_rate_status`,静态心形 drawable 小图标
 - API 33+ 动态请求 POST_NOTIFICATIONS 权限
 
+### Android 实况通知(Live Updates / 状态栏胶囊)
+
+- MethodChannel `pulsesight/live_update`:`isSupported` / `canPostPromotedNotifications` /
+  `openSettings` / `setEnabled` / `update({bpm, status, deviceName, isSimulated})` / `cancel`,
+  以及原生 → Dart 的 `onDismissed`
+- 独立渠道 `heart_rate_live_update`、独立通知 ID 10087,与「状态栏」持续通知互不覆盖;
+  分离渠道是因为两者的生命周期与静音策略不同(实况只覆盖连接期间),而不是旧渠道
+  `IMPORTANCE_LOW` 不合规——官方只禁止 `IMPORTANCE_MIN`
+- 提升为胶囊的必要条件:Manifest 声明 `POST_PROMOTED_NOTIFICATIONS`(非运行时权限)、
+  `setOngoing(true)`、`setRequestPromotedOngoing(true)`、有 contentTitle、不用
+  RemoteViews / setColorized / groupSummary、渠道非 `IMPORTANCE_MIN`
+- **能力与授权分两层**(与现有能力位一致的语义):
+  - **系统能力** `isSupported()` = `Build.VERSION.SDK_INT >= 36`。决定 UI 是否渲染
+    「实况通知」行(不支持则**直接隐藏**,不置灰);
+  - **用户授权** `canPostPromotedNotifications()`,需要**两个开关同时满足**:
+    1. Android 标准 `POST_PROMOTED_NOTIFICATIONS`(HyperOS 设置里的「实时动态」);
+    2. 小米 `焦点通知`(`content://miui.statusbar.notification.public` 的
+       `canShowFocus`,仅当 `notification_focus_protocol >= 3` 时校验)。
+    **实测:只开「实时动态」不开「焦点通知」时,通知只显示成普通状态栏通知,没有胶囊**,
+    所以必须一并校验。失败返回 `promotionPermissionRequired`,UI 弹出说明对话框
+    (写明两个开关缺一不可 + 各系统叫法)并给出「去设置」直达入口;
+  - **这个开关在各系统中叫法不同**,对话框里逐一列出,避免用户逐个试:
+    HyperOS 显示为「**焦点通知**」与「**实时动态**」(设置 → 通知与控制中心 → 应用),
+    原生 Android 显示为「实时更新 / Live updates」,部分 ROM 叫「优先/重要通知」;
+  - `setRequestPromotedOngoing` 虽是 API 36.1 才进公开 API,但 `NotificationCompat`
+    在 36.0 上通过 extras(`android.requestPromotedOngoing`)下发,配合厂商回移植同样有效;
+  - 能力位在 `main()` 里 `await isLiveUpdateSupported()` 预先查好后作为构造参数注入
+    ViewModel,因此与其他能力位一样是**同步**的,首帧即可确定显隐(不会晚一帧插入跳动)
+- **只覆盖连接期间**:连接中给出短窗口(`liveUpdateConnectingGrace`,默认 5s),超时未连上
+  即撤销;断开立即 `cancel`,重连自动恢复,避免状态栏长期挂着 `--`
+- **节流与去重**:按 `(bpm, status, deviceName, isSimulated)` 去重;连接状态变化立即下发,
+  心率数值变化按 `liveUpdateMinInterval`(默认 1000ms)合并推送
+- **用户划掉**:`setDeleteIntent` + `RECEIVER_NOT_EXPORTED` 广播接收器回调 Dart,
+  上层把开关复位并落盘,不反复重弹
+- 诊断:`adb logcat -s PulseSightLiveUpdate` 可看到 `sdk/fullSdk/canPostPromoted/
+  promotable/promoted`;其中 `promoted` 读自已发布通知的 `FLAG_PROMOTED_ONGOING`,
+  是「系统到底有没有提升」的唯一硬证据(首条日志为 false 属正常,notify 是异步 IPC)
+
+### 小米超级岛(焦点通知)—— 暂不实现
+
+**结论:本仓库不实现小米超级岛,只保留 Android 16 实况通知。**
+
+原因(2026-11 实测 + 官方文档):
+
+- **高级能力必须先在小米平台开通**。按[接入流程](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2132),
+  走通需要:企业开发者认证(**需通过法大大企业实名认证**、不接受个人开发者)→ 应用**已上架**
+  小米应用商店 → 控制台启用「小米超级岛」服务并配置签名指纹 → 场景预审 → 正式方案审核 →
+  设备白名单(30 天、最多 10 台)→ 上线验证 → 灰度 7~15 天;
+  Manifest 还必须配置 `com.xiaomi.xms.APP_ID` 供本地鉴权。
+- **未开通时私有参数会被丢弃**。实机日志(`IslandTemplateFactory` / `NotifySyncService`)
+  显示:我们的 `miui.focus.param` 虽然被识别成 `focusExtra`,但真正渲染时系统用
+  **自己从 Android 字段合成的模板**替代了它(`islandProperty=2`、图标换成
+  `miui.focus.pic_liveupdate`、数字取 `shortCriticalText`),因此 `highlightColor` /
+  `colorTitle` 等字段一律不生效。
+- **免费但门槛是资质**。官方 Q&A 明确「焦点通知…暂不涉及收费」,所以卡的不是钱,
+  而是企业主体与上架审核。本项目为个人自用、不上架,故不具备条件。
+
+**替代方案(已实现)**:Android 16 实况通知在 HyperOS 上会被系统转译成挖孔周围的胶囊
+(带红心 + 心率),零资质、零审核即可获得接近的观感;差别在于无法自定义岛上文案/颜色、
+没有 AOD 文案与拖拽分享。
+
+**将来若要接入**:在上面流程走通后,按[开发指南](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2131)
+恢复 `MiuiIslandController`/`MiuiIslandSupport`(可从本文件历史提交取回),注意
+`textInfo` 的强调开关官方示例写作 **`useHighLight`**,颜色为 **AARRGGBB**,
+载荷上限 **3072 字节**,`timeout` 单位分钟、`islandTimeout` 单位秒。
+
+- 厂商文档(长期跟进用):
+  - 开发指南 <https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2131>
+  - 摘要态设计规范 <https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2143>
+  - 展开态设计规范 <https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2142>
+  - 常见 Q&A <https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2146>
+  - 接入流程 <https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2132>
+
 ### macOS 菜单栏与字体枚举(原生)
 
 - `SystemFontListSupport` 通道 `pulsesight/fonts`:`list` → `CTFontManagerCopyAvailableFontFamilyNames()` 过滤隐藏项排序返回
@@ -209,6 +282,7 @@ abstract interface class HeartRateSource {
 | flutter_colorpicker | 1.1.0 | 颜色选择器(需 Material 祖先,见排障手册) |
 | provider | 6.x | DI(遵循架构技能规范) |
 | shared_preferences | 2.x | 样式/开关持久化(SharedPreferencesAsync) |
+| androidx.core | 1.17.0 | Android 16 提升通知所需(`setRequestPromotedOngoing` / `setShortCriticalText`);1.19.x 要求 compileSdk 37,勿升 |
 
 ## macOS 平台陷阱清单(高频踩坑)
 

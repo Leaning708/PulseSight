@@ -354,6 +354,42 @@ class FakeAndroidDisplay implements AndroidDisplay {
     return true;
   }
 
+  /// 实况通知能力位与权限(默认:支持且已允许提升)。
+  bool liveUpdateSupported = true;
+  bool liveUpdatePromotionGranted = true;
+
+  final StreamController<void> liveUpdateDismissedController =
+      StreamController<void>.broadcast();
+
+  @override
+  Future<bool> isLiveUpdateSupported() async {
+    calls.add('isLiveUpdateSupported');
+    return liveUpdateSupported;
+  }
+
+  @override
+  Future<LiveUpdateEnableResult> setLiveUpdateEnabled(bool enabled) async {
+    calls.add('liveUpdate($enabled)');
+    if (!enabled) return LiveUpdateEnableResult.enabled;
+    if (!liveUpdateSupported) return LiveUpdateEnableResult.unsupported;
+    if (!notificationPermissionGranted) {
+      return LiveUpdateEnableResult.notificationPermissionDenied;
+    }
+    if (!liveUpdatePromotionGranted) {
+      return LiveUpdateEnableResult.promotionPermissionRequired;
+    }
+    return LiveUpdateEnableResult.enabled;
+  }
+
+  @override
+  Future<void> openLiveUpdateSettings() async {
+    calls.add('openLiveUpdateSettings');
+  }
+
+  @override
+  Stream<void> get liveUpdateDismissedStream =>
+      liveUpdateDismissedController.stream;
+
   @override
   Future<void> setStyle(OverlayStyle style) async {
     styles.add(style);
@@ -536,6 +572,92 @@ void main() {
 
       expect(ok, isFalse);
       expect(viewModel.statusBarEnabled, isFalse);
+    });
+
+    test('实况通知:构造期注入的能力位无需 init 即可用于首帧渲染', () {
+      final vm = HomeViewModel(
+        repository: repository,
+        settings: settings,
+        androidDisplay: androidDisplay,
+        androidLiveUpdateSupported: true,
+      );
+      addTearDown(vm.dispose);
+
+      expect(vm.supportsAndroidLiveUpdate, isTrue);
+    });
+
+    test('实况通知:支持时开启并落盘', () async {
+      androidDisplay.notificationPermissionGranted = true;
+      await viewModel.init();
+
+      final result = await viewModel.setAndroidLiveUpdateEnabled(true);
+
+      expect(viewModel.supportsAndroidLiveUpdate, isTrue);
+      expect(result, LiveUpdateEnableResult.enabled);
+      expect(androidDisplay.calls, contains('liveUpdate(true)'));
+      expect(viewModel.androidLiveUpdateEnabled, isTrue);
+      expect(settings.store[SettingsKeys.androidLiveUpdateEnabled], isTrue);
+    });
+
+    test('实况通知:通知权限未授予时失败且开关不变', () async {
+      androidDisplay.notificationPermissionGranted = false;
+      await viewModel.init();
+
+      final result = await viewModel.setAndroidLiveUpdateEnabled(true);
+
+      expect(result, LiveUpdateEnableResult.notificationPermissionDenied);
+      expect(viewModel.androidLiveUpdateEnabled, isFalse);
+      expect(settings.store[SettingsKeys.androidLiveUpdateEnabled], isNull);
+    });
+
+    test('实况通知:系统未允许提升时开关不变', () async {
+      androidDisplay.notificationPermissionGranted = true;
+      androidDisplay.liveUpdatePromotionGranted = false;
+      await viewModel.init();
+
+      final result = await viewModel.setAndroidLiveUpdateEnabled(true);
+
+      expect(result, LiveUpdateEnableResult.promotionPermissionRequired);
+      expect(viewModel.androidLiveUpdateEnabled, isFalse);
+      expect(settings.store[SettingsKeys.androidLiveUpdateEnabled], isNull);
+    });
+
+    test('实况通知:用户划掉胶囊后自动关闭开关并落盘', () async {
+      androidDisplay.notificationPermissionGranted = true;
+      await viewModel.init();
+      await viewModel.setAndroidLiveUpdateEnabled(true);
+
+      androidDisplay.liveUpdateDismissedController.add(null);
+      await pumpEventQueue();
+
+      expect(viewModel.androidLiveUpdateEnabled, isFalse);
+      expect(settings.store[SettingsKeys.androidLiveUpdateEnabled], isFalse);
+    });
+
+    test('实况通知:系统不支持时不显示能力位', () async {
+      androidDisplay.liveUpdateSupported = false;
+      await viewModel.init();
+
+      expect(viewModel.supportsAndroidLiveUpdate, isFalse);
+      expect(androidDisplay.calls, contains('isLiveUpdateSupported'));
+    });
+
+    test('实况通知:init 恢复时能力丢失则回落关闭', () async {
+      settings.store[SettingsKeys.androidLiveUpdateEnabled] = true;
+      androidDisplay.liveUpdateSupported = false;
+      await viewModel.init();
+
+      expect(viewModel.androidLiveUpdateEnabled, isFalse);
+      expect(settings.store[SettingsKeys.androidLiveUpdateEnabled], isFalse);
+    });
+
+    test('实况通知:init 恢复时权限被收回则回落关闭', () async {
+      settings.store[SettingsKeys.androidLiveUpdateEnabled] = true;
+      androidDisplay.notificationPermissionGranted = false;
+      await viewModel.init();
+
+      expect(viewModel.androidLiveUpdateEnabled, isFalse);
+      expect(settings.store[SettingsKeys.androidLiveUpdateEnabled], isFalse);
     });
 
     test('断开连接后心率清空', () async {

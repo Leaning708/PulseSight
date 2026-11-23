@@ -49,6 +49,9 @@ abstract final class SettingsKeys {
   /// Android 状态栏(持续通知)心率显示开关。
   static const statusBarEnabled = 'status_bar.enabled';
 
+  /// Android 16+ 实况通知(状态栏胶囊 / 锁屏实况)心率显示开关。
+  static const androidLiveUpdateEnabled = 'android_live_update.enabled';
+
   /// Android 悬浮窗触摸穿透开关(触摸作用于下层应用)。
   static const androidOverlayTouchPassthrough =
       'android_overlay.touch_passthrough';
@@ -163,6 +166,7 @@ class SharedPreferencesSettingsRepository implements SettingsRepository {
     SettingsKeys.menubarEnabled: 'bool',
     SettingsKeys.androidOverlayEnabled: 'bool',
     SettingsKeys.statusBarEnabled: 'bool',
+    SettingsKeys.androidLiveUpdateEnabled: 'bool',
     SettingsKeys.androidOverlayTouchPassthrough: 'bool',
     SettingsKeys.androidOverlayEdgeSnap: 'bool',
     SettingsKeys.androidOverlayX: 'double',

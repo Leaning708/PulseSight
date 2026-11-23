@@ -5,9 +5,25 @@ import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 import '../../../domain/models/heart_rate_connection.dart';
+import '../../../domain/models/heart_rate_mode.dart';
 import '../../../domain/models/heart_rate_reading.dart';
 import '../../../domain/models/overlay_style.dart';
 import '../../repositories/heart_rate_repository.dart';
+
+/// 开启 Android 16+ 实况通知(状态栏胶囊)的结果。
+enum LiveUpdateEnableResult {
+  /// 已成功开启或关闭。
+  enabled,
+
+  /// 当前系统不支持实况通知(Android 16 以下,或系统未提供提升能力)。
+  unsupported,
+
+  /// 未授予基础通知权限(`POST_NOTIFICATIONS`)。
+  notificationPermissionDenied,
+
+  /// 系统设置里关闭了该应用的实况通知(`POST_PROMOTED_NOTIFICATIONS`)。
+  promotionPermissionRequired,
+}
 
 /// Android 显示端(悬浮窗 + 状态栏持续通知)接口,便于 ViewModel 测试时替换。
 abstract interface class AndroidDisplay {
@@ -39,6 +55,18 @@ abstract interface class AndroidDisplay {
   /// 开关状态栏心率通知;开启失败(未授予通知权限)时返回 false。
   Future<bool> setStatusBarEnabled(bool enabled);
 
+  /// 当前设备是否支持 Android 16+ 实况通知(状态栏胶囊)。
+  Future<bool> isLiveUpdateSupported();
+
+  /// 开关 Android 16+ 实况通知;失败原因见返回值。
+  Future<LiveUpdateEnableResult> setLiveUpdateEnabled(bool enabled);
+
+  /// 跳转系统「实况通知」设置页。
+  Future<void> openLiveUpdateSettings();
+
+  /// 用户手动划掉实况通知时触发,便于上层把开关复位并落盘。
+  Stream<void> get liveUpdateDismissedStream;
+
   /// 推送悬浮窗显示样式。
   Future<void> setStyle(OverlayStyle style);
 
@@ -50,12 +78,31 @@ abstract interface class AndroidDisplay {
 ///
 /// 悬浮窗:经 [FlutterOverlayWindow.showOverlay] 启动独立 isolate 的
 /// 悬浮窗引擎,数据用 [FlutterOverlayWindow.shareData] 推送;
-/// 状态栏:经 `pulsesight/status_bar` MethodChannel 驱动原生持续通知。
+/// 状态栏:经 `pulsesight/status_bar` MethodChannel 驱动原生持续通知;
+/// 实况通知:经 `pulsesight/live_update` MethodChannel 驱动 Android 16+
+/// 状态栏胶囊(仅连接期间显示)。
 class AndroidDisplayService implements AndroidDisplay {
   /// 创建服务;[repository] 为心率数据来源。
-  AndroidDisplayService({required this._repository});
+  ///
+  /// [liveUpdateMinInterval] 为实况通知的刷新节流间隔,
+  /// [liveUpdateConnectingGrace] 为「正在连接」状态的展示上限;
+  /// 两者可注入极短值,便于测试无需等待真实时间。
+  AndroidDisplayService({
+    required this._repository,
+    this.liveUpdateMinInterval = const Duration(milliseconds: 1000),
+    this.liveUpdateConnectingGrace = const Duration(seconds: 5),
+  }) {
+    _liveUpdateChannel.setMethodCallHandler(_handleLiveUpdateCall);
+  }
 
   final HeartRateRepository _repository;
+
+  /// 实况通知高频心率刷新的节流间隔,避免触发系统通知限流。
+  final Duration liveUpdateMinInterval;
+
+  /// 「正在连接」状态最多展示多久;超时仍未连上就撤掉胶囊,
+  /// 避免状态栏长期挂着无意义的空胶囊。
+  final Duration liveUpdateConnectingGrace;
 
   /// 悬浮窗当前的位置 / 穿透 / 吸附状态。
   ///
@@ -76,6 +123,21 @@ class AndroidDisplayService implements AndroidDisplay {
 
   static const MethodChannel _statusBarChannel = MethodChannel(
     'pulsesight/status_bar',
+  );
+
+  static const MethodChannel _liveUpdateChannel = MethodChannel(
+    'pulsesight/live_update',
+  );
+
+  final StreamController<void> _liveUpdateDismissedController =
+      StreamController<void>.broadcast();
+
+  /// 实况通知(Android 16 Live Updates)转发器。
+  late final _LiveForwarder _liveUpdateForwarder = _LiveForwarder(
+    repository: _repository,
+    channel: _liveUpdateChannel,
+    minInterval: liveUpdateMinInterval,
+    connectingGrace: liveUpdateConnectingGrace,
   );
 
   /// 悬浮窗初始尺寸(逻辑像素)。
@@ -283,13 +345,90 @@ class AndroidDisplayService implements AndroidDisplay {
   }
 
   @override
+  Stream<void> get liveUpdateDismissedStream =>
+      _liveUpdateDismissedController.stream;
+
+  @override
+  Future<bool> isLiveUpdateSupported() async {
+    try {
+      return await _liveUpdateChannel.invokeMethod<bool>('isSupported') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<LiveUpdateEnableResult> setLiveUpdateEnabled(bool enabled) async {
+    if (!enabled) {
+      _liveUpdateForwarder.stop();
+      try {
+        await _liveUpdateChannel.invokeMethod<void>('setEnabled', false);
+      } on PlatformException {
+        // 原生端异常不影响开关关闭。
+      }
+      return LiveUpdateEnableResult.enabled;
+    }
+
+    if (!await isLiveUpdateSupported()) {
+      return LiveUpdateEnableResult.unsupported;
+    }
+
+    // 复用状态栏那套通知权限请求,避免两处各弹一次系统授权框。
+    final notificationGranted = await _statusBarChannel.invokeMethod<bool>(
+      'requestPermission',
+    );
+    if (notificationGranted != true) {
+      return LiveUpdateEnableResult.notificationPermissionDenied;
+    }
+
+    final promotedGranted =
+        await _liveUpdateChannel.invokeMethod<bool>(
+          'canPostPromotedNotifications',
+        ) ??
+        false;
+    if (!promotedGranted) {
+      return LiveUpdateEnableResult.promotionPermissionRequired;
+    }
+
+    _liveUpdateForwarder.start();
+    await _liveUpdateForwarder.push(force: true);
+    return LiveUpdateEnableResult.enabled;
+  }
+
+  @override
+  Future<void> openLiveUpdateSettings() async {
+    try {
+      await _liveUpdateChannel.invokeMethod<void>('openSettings');
+    } on PlatformException {
+      // 设备缺少对应设置页时忽略。
+    }
+  }
+
+  Future<dynamic> _handleLiveUpdateCall(MethodCall call) async {
+    if (call.method == 'onDismissed') {
+      // 用户手动划掉胶囊:停止转发,由上层把开关复位并落盘。
+      _liveUpdateForwarder.stop();
+      if (!_liveUpdateDismissedController.isClosed) {
+        _liveUpdateDismissedController.add(null);
+      }
+    }
+    return null;
+  }
+
+  @override
   void dispose() {
     _stopPositionPolling();
     _stopOverlayForwarding();
     _stopStatusBarForwarding();
+    _liveUpdateForwarder.stop();
     _overlayMessageSub?.cancel();
     _overlayMessageSub = null;
     _positionController.close();
+    _liveUpdateChannel.setMethodCallHandler(null);
+    _liveUpdateDismissedController.close();
   }
 
   void _startOverlayForwarding() {
@@ -371,6 +510,170 @@ class AndroidDisplayService implements AndroidDisplay {
       });
     } on PlatformException {
       // 原生端异常(如通知权限被收回),忽略;开关流程会重新请求权限。
+    }
+  }
+}
+
+/// 把心率快照按节流推送到一条 MethodChannel 的转发器。
+///
+/// 目前只有「实况通知」一个消费者;抽成独立类是为了让发布策略
+/// (连接期间才发布、断开即撤、连接中超时撤销)与通道细节分开。
+class _LiveForwarder {
+  _LiveForwarder({
+    required this.repository,
+    required this.channel,
+    required this.minInterval,
+    required this.connectingGrace,
+  });
+
+  final HeartRateRepository repository;
+  final MethodChannel channel;
+  final Duration minInterval;
+  final Duration connectingGrace;
+
+  StreamSubscription<HeartRateReading>? _readingsSub;
+  StreamSubscription<HeartRateConnection>? _connectionSub;
+  Timer? _throttleTimer;
+  Timer? _connectingTimer;
+  DateTime? _lastPushAt;
+  bool _pendingPush = false;
+  bool _running = false;
+
+  int? _bpm;
+  HeartRateConnection _status = HeartRateConnection.disconnected;
+
+  int? _sentBpm;
+  HeartRateConnection? _sentStatus;
+  String? _sentDeviceName;
+  bool? _sentSimulated;
+
+  /// 开始监听心率并转发。
+  void start() {
+    stop();
+    _running = true;
+    _status = repository.status;
+    _bpm = _status == HeartRateConnection.connected
+        ? repository.currentBpm
+        : null;
+    if (_status == HeartRateConnection.connecting) _armConnectingGrace();
+    _readingsSub = repository.readings.listen((reading) {
+      _bpm = reading.bpm;
+      _status = HeartRateConnection.connected;
+      _schedulePush();
+    });
+    _connectionSub = repository.connection.listen(_onConnectionChanged);
+  }
+
+  /// 停止监听并清空去重快照。
+  void stop() {
+    _running = false;
+    _readingsSub?.cancel();
+    _readingsSub = null;
+    _connectionSub?.cancel();
+    _connectionSub = null;
+    _throttleTimer?.cancel();
+    _throttleTimer = null;
+    _connectingTimer?.cancel();
+    _connectingTimer = null;
+    _pendingPush = false;
+    _lastPushAt = null;
+    _sentBpm = null;
+    _sentStatus = null;
+    _sentDeviceName = null;
+    _sentSimulated = null;
+  }
+
+  /// 连接状态变化:立即同步,不等待节流窗口。
+  void _onConnectionChanged(HeartRateConnection status) {
+    _status = status;
+    _connectingTimer?.cancel();
+    _connectingTimer = null;
+    switch (status) {
+      case HeartRateConnection.connected:
+        _bpm = repository.currentBpm;
+      case HeartRateConnection.connecting:
+        _bpm = null;
+        _armConnectingGrace();
+      case HeartRateConnection.disconnected:
+        _bpm = null;
+    }
+    unawaited(push(force: true));
+  }
+
+  /// 只给「正在连接」一个短展示窗口,超时仍未连上就撤掉。
+  void _armConnectingGrace() {
+    _connectingTimer?.cancel();
+    _connectingTimer = Timer(connectingGrace, () {
+      _connectingTimer = null;
+      _sentBpm = null;
+      _sentStatus = null;
+      unawaited(_cancelNotification());
+    });
+  }
+
+  void _schedulePush() {
+    final now = DateTime.now();
+    final last = _lastPushAt;
+    if (last == null || now.difference(last) >= minInterval) {
+      unawaited(push());
+      return;
+    }
+    _pendingPush = true;
+    if (_throttleTimer != null) return;
+    _throttleTimer = Timer(minInterval - now.difference(last), () {
+      _throttleTimer = null;
+      if (!_pendingPush) return;
+      _pendingPush = false;
+      unawaited(push());
+    });
+  }
+
+  /// 推送一次快照;[force] 为 true 时跳过去重与节流。
+  Future<void> push({bool force = false}) async {
+    if (!_running) return;
+    final status = _status;
+    final bpm = status == HeartRateConnection.connected ? _bpm : null;
+    final deviceName = repository.deviceScanner?.connectedDevice?.displayName;
+    final isSimulated =
+        repository.modeSource?.mode == HeartRateMode.simulated ||
+        (repository.modeSource == null && repository.scenarioSource != null);
+    if (!force &&
+        _sentBpm == bpm &&
+        _sentStatus == status &&
+        _sentDeviceName == deviceName &&
+        _sentSimulated == isSimulated) {
+      return;
+    }
+    _sentBpm = bpm;
+    _sentStatus = status;
+    _sentDeviceName = deviceName;
+    _sentSimulated = isSimulated;
+    _lastPushAt = DateTime.now();
+
+    // 断开后不保留空胶囊/空岛:直接撤掉,重连时再重新发布。
+    if (status == HeartRateConnection.disconnected) {
+      await _cancelNotification();
+      return;
+    }
+    try {
+      await channel.invokeMethod<void>('update', {
+        'bpm': bpm,
+        'status': status.name,
+        'deviceName': deviceName,
+        'isSimulated': isSimulated,
+      });
+    } on PlatformException {
+      // 权限被收回或通知被系统拦截时静默忽略。
+    }
+  }
+
+  Future<void> _cancelNotification() async {
+    _connectingTimer?.cancel();
+    _connectingTimer = null;
+    try {
+      await channel.invokeMethod<void>('cancel');
+    } on PlatformException {
+      // 通知已不存在或权限被收回时忽略。
     }
   }
 }

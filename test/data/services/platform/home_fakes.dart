@@ -38,6 +38,12 @@ class FakeHeartRateSource implements HeartRateSource {
     _bpm.add(bpm);
   }
 
+  /// 只推送一次读数,不改动连接状态(连接建立后模拟高频心率用)。
+  void emitReading(int bpm) {
+    _currentBpm = bpm;
+    _bpm.add(bpm);
+  }
+
   @override
   Future<void> connect() async {}
 

@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 状态栏心率持续通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Android 16+ 实况通知(状态栏胶囊):非运行时权限,仅声明;
+         系统是否真的提升还取决于用户对该应用的实况通知开关。 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
     <!-- flutter_overlay_window 悬浮窗前台服务(API 34+ 要求 specialUse 类型声明) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <!-- 蓝牙心率设备(小米手环「心率广播」等标准 BLE 心率服务) -->

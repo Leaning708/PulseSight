@@ -63,4 +63,25 @@ void main() {
       expect(values[SettingsKeys.overlayGlowEnabled], isNull);
     });
   });
+
+  group('SharedPreferencesSettingsRepository 新增键', () {
+    test('实况通知开关可写入并被 loadAll 读回', () async {
+      useInMemoryPrefs();
+      final repository = SharedPreferencesSettingsRepository();
+
+      await repository.setValue(SettingsKeys.androidLiveUpdateEnabled, true);
+
+      final values = await repository.loadAll();
+      expect(values[SettingsKeys.androidLiveUpdateEnabled], isTrue);
+    });
+
+    test('未写入时实况通知开关为 null', () async {
+      useInMemoryPrefs();
+      final repository = SharedPreferencesSettingsRepository();
+
+      final values = await repository.loadAll();
+
+      expect(values[SettingsKeys.androidLiveUpdateEnabled], isNull);
+    });
+  });
 }

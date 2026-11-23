@@ -16,12 +16,15 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
   companion object {
     private const val METHOD_CHANNEL = "pulsesight/status_bar"
+    private const val LIVE_UPDATE_CHANNEL = "pulsesight/live_update"
     private const val NOTIFICATION_CHANNEL_ID = "heart_rate_status"
     private const val NOTIFICATION_ID = 10086
     private const val PERMISSION_REQUEST_CODE = 10086
   }
 
   private var pendingPermissionResult: MethodChannel.Result? = null
+  private var liveUpdateChannel: MethodChannel? = null
+  private var liveUpdateController: LiveUpdateNotificationController? = null
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
@@ -50,6 +53,66 @@ class MainActivity : FlutterActivity() {
           else -> result.notImplemented()
         }
       }
+
+    // Android 16+ 实况通知(状态栏胶囊),与上面的状态栏持续通知相互独立。
+    val channel =
+      MethodChannel(
+        flutterEngine.dartExecutor.binaryMessenger,
+        LIVE_UPDATE_CHANNEL,
+      )
+    liveUpdateChannel = channel
+    val controller =
+      LiveUpdateNotificationController(
+        activity = this,
+        onDismissed = { channel.invokeMethod("onDismissed", null) },
+      ).also {
+        it.register()
+        liveUpdateController = it
+      }
+
+    channel.setMethodCallHandler { call, result ->
+      when (call.method) {
+        "isSupported" -> result.success(controller.isSupported())
+        "canPostPromotedNotifications" ->
+          result.success(controller.canPostPromotedNotifications())
+        "openSettings" -> {
+          controller.openPromotionSettings()
+          result.success(null)
+        }
+        "setEnabled" -> {
+          val enabled = call.arguments as? Boolean ?: false
+          if (!enabled) {
+            controller.cancel()
+          }
+          result.success(null)
+        }
+        "update" -> {
+          val args = call.arguments as? Map<*, *>
+          if (args != null) {
+            controller.show(
+              bpm = args["bpm"] as? Int,
+              status = args["status"] as? String ?: "disconnected",
+              deviceName = args["deviceName"] as? String,
+              isSimulated = args["isSimulated"] as? Boolean ?: false,
+            )
+          }
+          result.success(null)
+        }
+        "cancel" -> {
+          controller.cancel()
+          result.success(null)
+        }
+        else -> result.notImplemented()
+      }
+    }
+  }
+
+  override fun onDestroy() {
+    liveUpdateController?.unregister()
+    liveUpdateController = null
+    liveUpdateChannel?.setMethodCallHandler(null)
+    liveUpdateChannel = null
+    super.onDestroy()
   }
 
   override fun onRequestPermissionsResult(

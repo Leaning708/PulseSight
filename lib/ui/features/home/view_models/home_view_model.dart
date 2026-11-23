@@ -38,7 +38,11 @@ class HomeViewModel extends ChangeNotifier {
     this._androidDisplay,
     this._obsOverlay,
     FontListService? fontListService,
-  }) : _fontList = fontListService ?? FontListService();
+    bool androidLiveUpdateSupported = false,
+  }) : _fontList = fontListService ?? FontListService(),
+       // 能力位在 main() 里预先查询后注入:UI 首帧即可用,不必等 init() 的异步回调
+       // (否则该行会晚一帧插入,列表跳动一下)。
+       _supportsAndroidLiveUpdate = androidLiveUpdateSupported;
 
   final HeartRateRepository _repository;
   final SettingsRepository _settings;
@@ -113,6 +117,13 @@ class HomeViewModel extends ChangeNotifier {
 
   bool _statusBarEnabled = false;
 
+  /// 当前设备是否支持 Android 16+ 实况通知;由原生侧探测后回填。
+  bool _supportsAndroidLiveUpdate;
+
+  bool _androidLiveUpdateEnabled = false;
+
+  StreamSubscription<void>? _liveUpdateDismissedSub;
+
   bool _obsOverlayEnabled = false;
 
   OverlayStyle _overlayStyle = OverlayStyle.defaults;
@@ -182,6 +193,12 @@ class HomeViewModel extends ChangeNotifier {
 
   /// Android 状态栏通知开关状态。
   bool get statusBarEnabled => _statusBarEnabled;
+
+  /// 是否支持 Android 16+ 实况通知(状态栏胶囊)。
+  bool get supportsAndroidLiveUpdate => _supportsAndroidLiveUpdate;
+
+  /// Android 16+ 实况通知开关状态。
+  bool get androidLiveUpdateEnabled => _androidLiveUpdateEnabled;
 
   /// OBS 浏览器源开关状态。
   bool get obsOverlayEnabled => _obsOverlayEnabled;
@@ -361,6 +378,8 @@ class HomeViewModel extends ChangeNotifier {
         (values[SettingsKeys.androidOverlayEnabled] as bool?) ?? false;
     _statusBarEnabled =
         (values[SettingsKeys.statusBarEnabled] as bool?) ?? false;
+    _androidLiveUpdateEnabled =
+        (values[SettingsKeys.androidLiveUpdateEnabled] as bool?) ?? false;
     _androidTouchPassthroughEnabled =
         (values[SettingsKeys.androidOverlayTouchPassthrough] as bool?) ?? false;
     // 边缘吸附默认开启:手机上半透明浮层贴在屏幕边缘更不容易挡住内容。
@@ -465,6 +484,32 @@ class HomeViewModel extends ChangeNotifier {
     if (_statusBarEnabled) {
       await _androidDisplay?.setStatusBarEnabled(true);
     }
+    // 实况通知:能力位向原生查询(Android 16+ 且系统允许提升才显示开关行)。
+    final liveUpdateDisplay = _androidDisplay;
+    if (liveUpdateDisplay != null) {
+      _supportsAndroidLiveUpdate = await liveUpdateDisplay
+          .isLiveUpdateSupported();
+      if (_supportsAndroidLiveUpdate) {
+        _liveUpdateDismissedSub ??= liveUpdateDisplay.liveUpdateDismissedStream
+            .listen(_onAndroidLiveUpdateDismissed);
+        if (_androidLiveUpdateEnabled) {
+          // 权限被收回或系统不支持时回落为关闭,避免留下假开启状态。
+          final result = await liveUpdateDisplay.setLiveUpdateEnabled(true);
+          if (result != LiveUpdateEnableResult.enabled) {
+            _androidLiveUpdateEnabled = false;
+            await _settings.setValue(
+              SettingsKeys.androidLiveUpdateEnabled,
+              false,
+            );
+          }
+        }
+      } else if (_androidLiveUpdateEnabled) {
+        _androidLiveUpdateEnabled = false;
+        await _settings.setValue(SettingsKeys.androidLiveUpdateEnabled, false);
+      }
+      notifyListeners();
+    }
+
     if (_obsOverlayEnabled) {
       // 端口被占用等启动失败时回落为关闭,不保留虚假的开启状态。
       final ok = await _obsOverlay?.setEnabled(true) ?? false;
@@ -475,6 +520,19 @@ class HomeViewModel extends ChangeNotifier {
       }
     }
     await _androidDisplay?.setStyle(resolvedOverlayStyle);
+
+    // 恢复历史状态时也保证互斥:旧版本可能同时开启两个通知栏显示端,
+    // 这里按「实况通知 > 状态栏」的优先级只保留一个。
+    if (_androidDisplay != null) {
+      if (_androidLiveUpdateEnabled) {
+        await _disableOtherNotificationDisplays(
+          _NotificationDisplay.liveUpdate,
+        );
+      } else if (_statusBarEnabled) {
+        await _disableOtherNotificationDisplays(_NotificationDisplay.statusBar);
+      }
+      notifyListeners();
+    }
 
     // Android 悬浮窗:把上次的穿透/吸附/位置状态交给显示端,并订阅位置回传。
     final android = _androidDisplay;
@@ -733,9 +791,64 @@ class HomeViewModel extends ChangeNotifier {
     final ok = await _androidDisplay?.setStatusBarEnabled(value) ?? false;
     if (!ok) return false;
     _statusBarEnabled = value;
+    if (value) {
+      await _disableOtherNotificationDisplays(_NotificationDisplay.statusBar);
+    }
     notifyListeners();
     await _settings.setValue(SettingsKeys.statusBarEnabled, value);
     return true;
+  }
+
+  /// 关闭除 [keep] 之外的另外两个「通知栏类」显示端。
+  ///
+  /// 状态栏持续通知与 Android 16 实况通知都占用通知栏/状态栏,同时在一条通知
+  /// 位置上会叠出两条,因此互斥:开启其一时自动关闭另一个。
+  Future<void> _disableOtherNotificationDisplays(
+    _NotificationDisplay keep,
+  ) async {
+    final display = _androidDisplay;
+    if (keep != _NotificationDisplay.statusBar && _statusBarEnabled) {
+      await display?.setStatusBarEnabled(false);
+      _statusBarEnabled = false;
+      await _settings.setValue(SettingsKeys.statusBarEnabled, false);
+    }
+    if (keep != _NotificationDisplay.liveUpdate && _androidLiveUpdateEnabled) {
+      await display?.setLiveUpdateEnabled(false);
+      _androidLiveUpdateEnabled = false;
+      await _settings.setValue(SettingsKeys.androidLiveUpdateEnabled, false);
+    }
+  }
+
+  /// 开关 Android 16+ 实况通知;未满足版本或权限条件时返回失败原因,
+  /// 且不改变开关状态。
+  Future<LiveUpdateEnableResult> setAndroidLiveUpdateEnabled(bool value) async {
+    if (_androidLiveUpdateEnabled == value) {
+      return LiveUpdateEnableResult.enabled;
+    }
+    final display = _androidDisplay;
+    if (display == null) return LiveUpdateEnableResult.unsupported;
+    final result = await display.setLiveUpdateEnabled(value);
+    if (result != LiveUpdateEnableResult.enabled) return result;
+    _androidLiveUpdateEnabled = value;
+    if (value) {
+      await _disableOtherNotificationDisplays(_NotificationDisplay.liveUpdate);
+    }
+    notifyListeners();
+    await _settings.setValue(SettingsKeys.androidLiveUpdateEnabled, value);
+    return result;
+  }
+
+  /// 跳转系统「实况通知」设置页。
+  Future<void> openAndroidLiveUpdateSettings() async {
+    await _androidDisplay?.openLiveUpdateSettings();
+  }
+
+  /// 用户手动划掉实况通知:同步关闭开关并落盘,避免下次启动反复重弹。
+  void _onAndroidLiveUpdateDismissed(void _) {
+    if (!_androidLiveUpdateEnabled) return;
+    _androidLiveUpdateEnabled = false;
+    notifyListeners();
+    unawaited(_settings.setValue(SettingsKeys.androidLiveUpdateEnabled, false));
   }
 
   /// 开关 OBS 浏览器源;本地服务启动失败(如端口被占用)返回 false
@@ -1130,8 +1243,12 @@ class HomeViewModel extends ChangeNotifier {
     _errorsSub?.cancel();
     _modeSub?.cancel();
     _overlayPositionSub?.cancel();
+    _liveUpdateDismissedSub?.cancel();
     _appMenu?.setToggleHandler(null);
     _appMenu?.setRefreshHandler(null);
     super.dispose();
   }
 }
+
+/// 「通知栏类」显示端:三者互斥,同一时刻只保留一个。
+enum _NotificationDisplay { statusBar, liveUpdate }

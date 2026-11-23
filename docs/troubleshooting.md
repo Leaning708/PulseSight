@@ -221,6 +221,16 @@ logcat 关键字:`Could not resolve main entrypoint function`。
 
 通知已投递(dumpsys 可见)但状态栏小图标未出现 — 模拟器 API 37 的行为,真机待验证。按需求暂缓。
 
+### 5. 实况通知开关开着,但状态栏没有胶囊
+
+按顺序排查:
+
+1. **系统权限要两个都开**(HyperOS):设置 → 通知与控制中心 → 应用 →「**焦点通知**」和「**实时动态**」缺一不可。只开「实时动态」时通知只会显示成普通状态栏通知,不会出现胶囊。原生 Android 对应「实时更新 / Live updates」。
+2. **提升是否成功**:`adb logcat -s PulseSightLiveUpdate` 看 `promoted=?`。首条日志为 `false` 属正常(notify 是异步 IPC),稳定后应为 `true`;若一直 `false`,检查 Manifest 是否声明 `POST_PROMOTED_NOTIFICATIONS`、渠道重要性是否为 `IMPORTANCE_MIN`。
+3. **是否处于息屏**:息屏/锁屏时我们主动撤销通知(AOD 上不显示),亮屏后会自动补发。
+4. **机型差异**:`isSupported()` 只看 `SDK_INT >= 36`;Android 15 及以下该行直接隐藏。部分 ROM 即使 36 也可能不支持提升,此时开启会提示去设置。
+5. 通知栏能看到卡片但只有卡片、没有胶囊,说明系统把通知当普通通知处理 —— 多半是第 1 条的权限没开全。
+
 ## 构建系统
 
 ### 1. Gradle wrapper "Premature EOF" / 反复重新下载

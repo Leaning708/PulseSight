@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../../data/services/platform/android_display_service.dart';
 import '../../../../core/theme/app_dimens.dart';
 import '../../../../core/widgets/app_card.dart';
 import '../../../../core/widgets/setting_row.dart';
@@ -106,6 +107,22 @@ class DisplayTogglesSection extends StatelessWidget {
             onChanged: (value) => _setStatusBar(context, value),
           ),
         ),
+        // 实况通知只在系统真正支持时出现(Android 16.1+ 或厂商回移植),
+        // 不支持时不保留置灰行,避免给用户一个永远打不开的开关。
+        if (viewModel.supportsAndroidLiveUpdate)
+          SettingRow(
+            icon: Icons.bolt_outlined,
+            title: '实况通知',
+            onTap: () => _setAndroidLiveUpdate(
+              context,
+              !viewModel.androidLiveUpdateEnabled,
+            ),
+            subtitle: const Text('连接期间在状态栏胶囊展示当前心率'),
+            trailing: Switch(
+              value: viewModel.androidLiveUpdateEnabled,
+              onChanged: (value) => _setAndroidLiveUpdate(context, value),
+            ),
+          ),
       ],
       if (viewModel.supportsObsOverlay)
         SettingRow(
@@ -152,6 +169,61 @@ class DisplayTogglesSection extends StatelessWidget {
     final ok = await viewModel.setStatusBarEnabled(value);
     if (!ok && context.mounted) {
       _showSnackBar(context, '未授予通知权限,无法在状态栏展示');
+    }
+  }
+
+  /// 开关 Android 16 实况通知;按失败原因给出提示或设置入口。
+  Future<void> _setAndroidLiveUpdate(BuildContext context, bool value) async {
+    final result = await viewModel.setAndroidLiveUpdateEnabled(value);
+    if (!context.mounted) return;
+    switch (result) {
+      case LiveUpdateEnableResult.enabled:
+        return;
+      case LiveUpdateEnableResult.unsupported:
+        _showSnackBar(context, '当前系统不支持实况通知');
+      case LiveUpdateEnableResult.notificationPermissionDenied:
+        _showSnackBar(context, '未授予通知权限,无法开启实况通知');
+      case LiveUpdateEnableResult.promotionPermissionRequired:
+        // 各系统对这一项的命名不同(原生叫「实时更新」,HyperOS 叫「焦点通知」),
+        // 单看「实况通知」字样用户找不到,所以把路径与可能的名称都列出来。
+        await _showPromotionPermissionDialog(context);
+    }
+  }
+
+  /// 解释「实况通知」对应系统里的哪个开关,并提供直达入口。
+  Future<void> _showPromotionPermissionDialog(BuildContext context) async {
+    final goToSettings = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('需要先允许系统实况通知'),
+        content: const Text(
+          '状态栏胶囊属于 Android 的「实况通知(Live Updates)」能力,'
+          '需要先在系统设置里允许本应用使用。\n\n'
+          '开启路径:\n'
+          '设置 → 通知与控制中心 → PulseSight →\n'
+          '把「焦点通知」和「实时动态」都打开\n\n'
+          '注意:两个开关缺一不可。只开「实时动态」时心率只会显示成普通状态栏通知,'
+          '不会出现胶囊。\n\n'
+          '该权限在不同系统上叫法不同,可能显示为:\n'
+          '· 焦点通知 / 实时动态(HyperOS)\n'
+          '· 实时更新 / Live updates(原生 Android)\n'
+          '· 重要 / 优先通知\n\n'
+          '打开后返回本页,再打开开关即可。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('我知道了'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('去设置'),
+          ),
+        ],
+      ),
+    );
+    if (goToSettings ?? false) {
+      await viewModel.openAndroidLiveUpdateSettings();
     }
   }
 
