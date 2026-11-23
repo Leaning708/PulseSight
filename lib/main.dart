@@ -23,6 +23,7 @@ import 'data/services/switchable_heart_rate_source.dart';
 import 'domain/models/heart_rate_mode.dart';
 import 'domain/models/heart_rate_scenario.dart';
 import 'ui/core/localization/app_localization.dart';
+import 'ui/core/navigation/app_route_observer.dart';
 import 'ui/core/theme/app_theme.dart';
 import 'ui/features/home/view_models/home_view_model.dart';
 import 'ui/features/home/views/home_view.dart';
@@ -157,6 +158,11 @@ Future<void> _runMainApp() async {
     androidDisplay = null;
   }
 
+  // 实况通知的能力位需要问原生;在 runApp 前查好并注入,UI 首帧即可确定
+  // 是否渲染该开关行,避免列表晚一帧插入造成跳动。
+  final androidLiveUpdateSupported =
+      await androidDisplay?.isLiveUpdateSupported() ?? false;
+
   final ObsOverlayDisplay? obsOverlay;
   if (Platform.isMacOS || Platform.isWindows) {
     obsOverlay = ObsOverlayService(repository: repository);
@@ -172,6 +178,7 @@ Future<void> _runMainApp() async {
     appMenu: appMenu,
     androidDisplay: androidDisplay,
     obsOverlay: obsOverlay,
+    androidLiveUpdateSupported: androidLiveUpdateSupported,
   );
   unawaited(viewModel.init());
 
@@ -187,36 +194,67 @@ Future<void> _runMainApp() async {
 }
 
 /// 主窗口应用。
-class PulseSightApp extends StatelessWidget {
+class PulseSightApp extends StatefulWidget {
   /// 创建应用根组件。
   const PulseSightApp({super.key});
 
   @override
+  State<PulseSightApp> createState() => _PulseSightAppState();
+}
+
+class _PulseSightAppState extends State<PulseSightApp> {
+  /// 已构建主题对应的字体族;null 且 [_lightTheme] 为 null 表示尚未构建。
+  String? _themeFont;
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
+
+  /// 按字体族缓存主题。
+  ///
+  /// `AppTheme.lightWithFont` 内部会跑 `ColorScheme.fromSeed`(material_color_utilities
+  /// 的 HCT 计算,涉及 pow/matrixMultiply),单次开销可达数十毫秒。若在
+  /// ViewModel 每次 notify 时重建,心率一秒一次就会把整棵树连同主题一起重算,
+  /// 实测在 120Hz 机型上白耗约 40% 单核。
+  void _ensureThemes(String? fontFamily) {
+    if (_lightTheme != null && _themeFont == fontFamily) return;
+    _themeFont = fontFamily;
+    _lightTheme = AppTheme.lightWithFont(fontFamily);
+    _darkTheme = AppTheme.darkWithFont(fontFamily);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Consumer<HomeViewModel>(
-      builder: (_, viewModel, _) => MaterialApp(
-        title: 'PulseSight',
-        debugShowCheckedModeBanner: false,
-        // 语言必须显式声明:否则默认 supportedLocales 只有 en_US,
-        // 中文文本会按英文 locale 选择字形与回退字体。
-        localizationsDelegates: AppLocalization.delegates,
-        supportedLocales: AppLocalization.supportedLocales,
-        // 全局字体由设置页维护,同时作为悬浮窗字体的默认值。
-        theme: AppTheme.lightWithFont(viewModel.globalFontFamily),
-        darkTheme: AppTheme.darkWithFont(viewModel.globalFontFamily),
-        // 主题模式由 HomeViewModel 持久化与切换。
-        themeMode: viewModel.themeMode,
-        // 状态栏 / 导航栏统一走深色:浅色主题下若由界面按主题自绘,顶部会
-        // 出现一条与深色舞台撞色的浅色横带。App 内文字与图标始终为浅色。
-        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle.light.copyWith(
-            statusBarColor: AppTheme.stageColor,
-            systemNavigationBarColor: AppTheme.stageColor,
+    // 只订阅「主题相关」的两个字段:心率/连接等变化不再触发 MaterialApp 重建。
+    return Selector<HomeViewModel, ({String? font, ThemeMode mode})>(
+      selector: (_, viewModel) =>
+          (font: viewModel.globalFontFamily, mode: viewModel.themeMode),
+      builder: (context, themeState, _) {
+        _ensureThemes(themeState.font);
+        return MaterialApp(
+          title: 'PulseSight',
+          debugShowCheckedModeBanner: false,
+          // 页面被覆盖时暂停动画需要路由回调。
+          navigatorObservers: [appRouteObserver],
+          // 语言必须显式声明:否则默认 supportedLocales 只有 en_US,
+          // 中文文本会按英文 locale 选择字形与回退字体。
+          localizationsDelegates: AppLocalization.delegates,
+          supportedLocales: AppLocalization.supportedLocales,
+          // 全局字体由设置页维护,同时作为悬浮窗字体的默认值。
+          theme: _lightTheme,
+          darkTheme: _darkTheme,
+          // 主题模式由 HomeViewModel 持久化与切换。
+          themeMode: themeState.mode,
+          // 状态栏 / 导航栏统一走深色:浅色主题下若由界面按主题自绘,顶部会
+          // 出现一条与深色舞台撞色的浅色横带。App 内文字与图标始终为浅色。
+          builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle.light.copyWith(
+              statusBarColor: AppTheme.stageColor,
+              systemNavigationBarColor: AppTheme.stageColor,
+            ),
+            child: child ?? const SizedBox.shrink(),
           ),
-          child: child ?? const SizedBox.shrink(),
-        ),
-        home: HomeView(viewModel: viewModel),
-      ),
+          home: HomeView(viewModel: context.read<HomeViewModel>()),
+        );
+      },
     );
   }
 }

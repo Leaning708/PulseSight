@@ -85,21 +85,25 @@ class HeartbeatHeart extends StatelessWidget {
   }
 
   Widget _paintHeart({required double phase, required bool idle}) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _HeartPainter(
-          phase: phase,
-          showEcg: !idle && ecgStyle != EcgStyle.none,
-          ecgStyle: ecgStyle,
-          bpm: bpm,
-          heartColor: idle ? AppTheme.heartIdle : heartColor,
-          ecgColor: idle ? AppTheme.heartIdle : ecgColor,
-          heartPulseEnabled: heartPulseEnabled,
-          glowEnabled: glowEnabled,
-          glowRadius: glowRadius,
-          glowOpacity: glowOpacity,
+    // 心跳驱动的是这个小区域,加 RepaintBoundary 后重绘只发生在本图层,
+    // 不会把整页(卡片/文字/背景)一起重绘。
+    return RepaintBoundary(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(
+          painter: _HeartPainter(
+            phase: phase,
+            showEcg: !idle && ecgStyle != EcgStyle.none,
+            ecgStyle: ecgStyle,
+            bpm: bpm,
+            heartColor: idle ? AppTheme.heartIdle : heartColor,
+            ecgColor: idle ? AppTheme.heartIdle : ecgColor,
+            heartPulseEnabled: heartPulseEnabled,
+            glowEnabled: glowEnabled,
+            glowRadius: glowRadius,
+            glowOpacity: glowOpacity,
+          ),
         ),
       ),
     );

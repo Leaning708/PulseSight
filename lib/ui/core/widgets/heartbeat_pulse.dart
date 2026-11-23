@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../navigation/app_route_observer.dart';
+
 /// 共享心跳脉冲动画组件。
 ///
 /// 按 [bpm] 频率驱动单次脉冲缩放动画(周期 = 60s/bpm),并通过
@@ -55,7 +57,7 @@ class HeartbeatPulse extends StatefulWidget {
 }
 
 class _HeartbeatPulseState extends State<HeartbeatPulse>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RouteAware {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: HeartbeatPulse.beatDuration(widget.bpm),
@@ -64,6 +66,35 @@ class _HeartbeatPulseState extends State<HeartbeatPulse>
   late final Animation<double> _pulse = HeartbeatPulse.pulseSequence().animate(
     _controller,
   );
+
+  /// 被其它页面覆盖时为 true:此时即使 bpm 变化也不重新启动动画,
+  /// 否则每秒一次的心率更新会把暂停掉的心跳又「唤醒」。
+  bool _paused = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 订阅路由变化:被设置页等新页面覆盖时停掉动画,回来再续。
+    // 注意泛型要用 dynamic:首页路由是 ModalRoute<dynamic>。
+    final route = ModalRoute.of(context);
+    if (route is ModalRoute<dynamic>) {
+      appRouteObserver.subscribe(this, route);
+    }
+  }
+
+  /// 新页面覆盖本页:暂停 Ticker(避免在后台按刷新率空转)。
+  @override
+  void didPushNext() {
+    _paused = true;
+    if (_controller.isAnimating) _controller.stop();
+  }
+
+  /// 回到本页:若仍处于连接态则继续心跳。
+  @override
+  void didPopNext() {
+    _paused = false;
+    if (widget.bpm != null && !_controller.isAnimating) _controller.repeat();
+  }
 
   @override
   void initState() {
@@ -80,12 +111,14 @@ class _HeartbeatPulseState extends State<HeartbeatPulse>
       _controller.duration = HeartbeatPulse.beatDuration(widget.bpm);
     }
     if (isActive && !wasActive) {
+      if (_paused) return;
       _controller.repeat();
     } else if (!isActive && wasActive) {
       // 断连:复位到原始大小并停止。
       _controller.stop();
       _controller.value = 0;
     } else if (isActive && widget.bpm != oldWidget.bpm) {
+      if (_paused) return;
       // bpm 变化:repeat() 在启动时就把周期固化进 _RepeatingSimulation,
       // 运行中仅改 duration 不生效,需重启模拟才能按新频率继续;
       // repeat 从当前相位衔接,心跳不会跳拍。
@@ -95,6 +128,7 @@ class _HeartbeatPulseState extends State<HeartbeatPulse>
 
   @override
   void dispose() {
+    appRouteObserver.unsubscribe(this);
     _controller.dispose();
     super.dispose();
   }

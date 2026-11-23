@@ -42,6 +42,42 @@ flutter build apk --debug
 
 Flutter 引擎产物镜像(`storage.flutter-io.cn`)出现 525 时 `unset FLUTTER_STORAGE_BASE_URL` 改走官方源 + 代理。
 
+## 性能测量(Android)
+
+**务必用 profile 包测**,debug 包的数字没有参考价值(内存约 2.4 倍、JIT 更慢)。
+
+```bash
+flutter build apk --profile
+adb install -r build/app/outputs/flutter-apk/app-profile.apk
+
+# 1) 进程 CPU:10 秒内消耗的 jiffies → 单核百分比
+PID=$(adb shell pidof com.pulsesight.pulse_sight)
+A=$(adb shell cat /proc/$PID/stat | awk '{print $14+$15}'); sleep 10
+B=$(adb shell cat /proc/$PID/stat | awk '{print $14+$15}')
+echo "CPU: $(( (B-A)/10 ))% of one core"
+
+# 2) 内存
+adb shell dumpsys meminfo com.pulsesight.pulse_sight | grep "TOTAL PSS"
+
+# 3) 线程热点(看 主线程 / 1.raster 谁在烧)
+adb shell top -H -b -n 2 -d 3 -p $PID
+
+# 4) Dart 侧采样(仅 flutter run --profile 启动时 profiler 可用)
+flutter run -d <device> --profile --no-dds   # 记下 VM service 地址后
+#   getVMTimelineMicros → getCpuSamples?isolateId=..&timeOriginMicros=..&timeExtentMicros=..
+```
+
+参考基线(24031PN0DC / 1440×3200 @120Hz,profile 包):
+
+| 场景 | CPU(单核) |
+| --- | --- |
+| 后台 / 桌面 | ~1.5% |
+| 静止页面(无动画) | <1% |
+| 心跳动画运行中 | ~95% |
+| 连接中断开(动画停) | ~0.1% |
+
+注意:模拟器的 CPU / 帧率数据不可用(软件渲染);AOD、厂商通知样式等也只能在真机验证。
+
 ## macOS 调试运行 vs 正式启动
 
 - `flutter run -d macos`:调试控制台可见(Dart 异常会打印),但**应用不会出现在 Dock**——事件也会因鼠标穿透等设置而行为不同

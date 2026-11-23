@@ -231,6 +231,12 @@ logcat 关键字:`Could not resolve main entrypoint function`。
 4. **机型差异**:`isSupported()` 只看 `SDK_INT >= 36`;Android 15 及以下该行直接隐藏。部分 ROM 即使 36 也可能不支持提升,此时开启会提示去设置。
 5. 通知栏能看到卡片但只有卡片、没有胶囊,说明系统把通知当普通通知处理 —— 多半是第 1 条的权限没开全。
 
+### 6. 界面卡顿 / CPU 占用高
+
+1. **先确认不是 debug 包**:debug 包内存约为 profile 的 2.4 倍(实测 611MB vs 249MB)且 JIT 更慢。用 `flutter build apk --profile` 或 release 评估性能。
+2. 采样:见 [development.md](development.md)「性能测量」。
+3. 历史坑(已修):`MaterialApp` 曾包在 `Consumer<HomeViewModel>` 里,每秒一次的心率回调都会重算主题(`ColorScheme.fromSeed`)并全树重建,导致静止页面白耗 ~42% 单核。若再次出现“静止页面高 CPU”,优先检查是否有 widget 在大范围监听高频 notifier。
+
 ## 构建系统
 
 ### 1. Gradle wrapper "Premature EOF" / 反复重新下载

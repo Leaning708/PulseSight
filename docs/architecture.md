@@ -239,6 +239,20 @@ Windows 子进程要点:
 - 开关 `SettingsKeys.obsOverlayEnabled`(`Future<bool>` 失败契约:端口占用返回 false、状态不落盘);init 恢复时启动失败回落为关闭;样式经 `_applyOverlayStyle` → `setStyle` 推送
 - 页面端:WS 断线 2 秒自动重连;OBS 源尺寸小于面板时等比缩小(FittedBox 行为)
 
+## 性能:主题与重建范围
+
+- `PulseSightApp` 用 `Selector<HomeViewModel, ({String? font, ThemeMode mode})>`
+  只订阅主题相关字段,并用 `_ensureThemes` 按字体族缓存 `ThemeData`。
+- **踩过的坑**:早期用 `Consumer<HomeViewModel>` 直接包住 `MaterialApp`,
+  导致每次心率回调(约 1.25 次/秒)都重建 `MaterialApp`、重跑
+  `AppTheme.lightWithFont` / `darkWithFont`(内部 `ColorScheme.fromSeed` 会做
+  HCT 色彩计算,涉及 `pow` / `matrixMultiply`),并因 ThemeData 身份变化触发
+  整棵树重建。实测在 120Hz 机型上:设置页(静止页面)白耗 **42% 单核**,
+  主界面 113%;改为只订阅主题字段 + 缓存主题后降到 **5.2% / 95%**。
+- 心跳动画本身在 120Hz 屏上约占用 90% 单核,属于"持续动画+高刷"的固有成本;
+  心形 CustomPaint 外包了 `RepaintBoundary`,并把被覆盖页面的 Ticker 暂停
+  (`appRouteObserver` + `RouteAware`)。
+
 ## 心率折线图(HeartRateChart)
 
 - 纯 CustomPainter:水平网格线 + 面积填充 + 深色可读性描边 + ecgColor 折线 + 末端白描边当前点

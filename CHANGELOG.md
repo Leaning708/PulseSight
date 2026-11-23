@@ -42,6 +42,9 @@
 
 ### Fixed
 
+- **静止页面白耗 CPU**:`MaterialApp` 原先包在 `Consumer<HomeViewModel>` 里,
+  每秒一次的心率回调都会重建主题(`ColorScheme.fromSeed` 的 HCT 计算)并全树重建;
+  改为 `Selector` 只订阅字体/主题模式并缓存主题,设置页 CPU 从 42% 降到 5.2%
 
 - **息屏显示闪动**:实况通知在锁屏 AOD 上每秒重发会反复触发系统入场动画;
   现在**息屏直接撤销通知**(AOD 上不显示心率卡片),亮屏立即补发一帧(`ScreenStateGate`)
