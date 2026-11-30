@@ -27,7 +27,17 @@ void main() {
           return true;
         case 'updateOverlay':
         case 'setOverlayVisible':
+        case 'resizeOverlay':
           return active;
+        case 'showOverlay':
+          return null;
+        case 'getOverlayPosition':
+          return <Object?, Object?>{
+            'x': 12.0,
+            'y': -34.0,
+            'isLandscape': true,
+            'isUserPositioned': false,
+          };
         default:
           throw MissingPluginException('Unexpected method: ${call.method}');
       }
@@ -124,6 +134,44 @@ void main() {
     test('requestPermission should return a boolean', () async {
       final result = await FlutterOverlayWindow.requestPermission();
       expect(result, isA<bool>());
+    });
+
+    test('resizeOverlay sends logical dimensions over main overlay channel',
+        () async {
+      expect(await FlutterOverlayWindow.resizeOverlay(80, 60, true), isTrue);
+      expect(calls.single.method, 'resizeOverlay');
+      expect(calls.single.arguments, {
+        'width': 80,
+        'height': 60,
+        'enableDrag': true,
+      });
+    });
+
+    test('overlayListener supports cancelling and re-subscribing', () async {
+      final first = FlutterOverlayWindow.overlayListener.listen((_) {});
+      await first.cancel();
+
+      final second = FlutterOverlayWindow.overlayListener.listen((_) {});
+      await second.cancel();
+    });
+
+    test(
+        'showOverlay passes altPosition and getOverlayPositionState parses state',
+        () async {
+      await FlutterOverlayWindow.showOverlay(
+        startPosition: const OverlayPosition(10.6, -20.4),
+        altPosition: const OverlayPosition(100.2, 50.8),
+      );
+      final showCall = calls.singleWhere((c) => c.method == 'showOverlay');
+      expect(showCall.arguments['startPosition'], {'x': 11, 'y': -20});
+      expect(showCall.arguments['altPosition'], {'x': 100, 'y': 51});
+
+      final state = await FlutterOverlayWindow.getOverlayPositionState();
+      expect(state, isNotNull);
+      expect(state!.position.x, 12.0);
+      expect(state.position.y, -34.0);
+      expect(state.isLandscape, isTrue);
+      expect(state.isUserPositioned, isFalse);
     });
   });
 }

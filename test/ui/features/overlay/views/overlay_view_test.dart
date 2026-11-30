@@ -95,4 +95,45 @@ void main() {
     final panelCenter = tester.getRect(find.byType(OverlayView)).center.dy;
     expect(contentCenter, closeTo(panelCenter, 2.0), reason: '无折线图时内容应垂直居中');
   });
+
+  testWidgets('关闭显示图形时仅隐藏心形,心率数字保持显示', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: buildOverlay(
+            const OverlayStyle(
+              showHeart: false,
+              backgroundWidth: 80,
+              backgroundHeight: 50,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(HeartbeatHeart), findsNothing);
+    expect(find.byType(BpmDisplay), findsOneWidget);
+    expect(find.text('72'), findsOneWidget);
+  });
+
+  testWidgets('图形与数字同时隐藏时正常渲染不报错', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: buildOverlay(
+            const OverlayStyle(
+              showHeart: false,
+              bpmPosition: BpmPosition.hidden,
+              backgroundWidth: 30,
+              backgroundHeight: 30,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(HeartbeatHeart), findsNothing);
+    expect(find.byType(BpmDisplay), findsNothing);
+  });
 }

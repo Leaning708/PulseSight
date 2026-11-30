@@ -3,43 +3,66 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../../data/services/platform/android_display_service.dart';
 import '../../../../core/theme/app_dimens.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_card.dart';
 import '../../../../core/widgets/setting_row.dart';
 import '../../view_models/home_view_model.dart';
+import '../overlay_style_page.dart';
 
 /// 显示端开关区内容:按平台能力渲染对应开关行(不含标题)。
 class DisplayTogglesSection extends StatelessWidget {
   /// 创建显示端开关区;[viewModel] 由上层注入。
-  const DisplayTogglesSection({super.key, required this.viewModel});
+  ///
+  /// [onOpenOverlayStyle] 缺省时跳转独立的 [OverlayStylePage](手机/窄布局);
+  /// 桌面端可注入回调以直接切换右侧导航面板。
+  const DisplayTogglesSection({
+    super.key,
+    required this.viewModel,
+    this.onOpenOverlayStyle,
+  });
 
   final HomeViewModel viewModel;
+
+  /// 点击悬浮窗开关行的样式跳转按钮时触发。
+  final VoidCallback? onOpenOverlayStyle;
 
   @override
   Widget build(BuildContext context) {
     final rows = <Widget>[
-      if (viewModel.supportsDesktopOverlay) ...[
-        SettingRow(
-          icon: Icons.open_with,
-          title: '桌面悬浮窗',
-          subtitle: const Text('在桌面悬浮显示实时心率,关闭穿透后可拖动'),
-          trailing: Switch(
-            value: viewModel.desktopOverlayEnabled,
-            onChanged: (value) => viewModel.setDesktopOverlayEnabled(value),
-          ),
+      if (viewModel.supportsDesktopOverlay)
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SettingRow(
+              icon: Icons.open_with,
+              title: '桌面悬浮窗',
+              subtitle: const Text('在桌面悬浮显示实时心率,关闭穿透后可拖动'),
+              trailing: _overlayTrailing(
+                context,
+                value: viewModel.desktopOverlayEnabled,
+                onChanged: (value) => viewModel.setDesktopOverlayEnabled(value),
+              ),
+            ),
+            _SubSettingsGroup(
+              key: const Key('desktop_overlay_sub_settings'),
+              children: [
+                SettingRow(
+                  compact: true,
+                  enabled: viewModel.desktopOverlayEnabled,
+                  icon: Icons.mouse,
+                  title: '鼠标穿透',
+                  subtitle: const Text('开启后点击会穿透悬浮窗作用于下层内容'),
+                  trailing: Switch(
+                    value: viewModel.mousePassthroughEnabled,
+                    onChanged: viewModel.desktopOverlayEnabled
+                        ? (value) => viewModel.setMousePassthroughEnabled(value)
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        SettingRow(
-          enabled: viewModel.desktopOverlayEnabled,
-          icon: Icons.mouse,
-          title: '鼠标穿透',
-          subtitle: const Text('开启后点击会穿透悬浮窗作用于下层内容'),
-          trailing: Switch(
-            value: viewModel.mousePassthroughEnabled,
-            onChanged: viewModel.desktopOverlayEnabled
-                ? (value) => viewModel.setMousePassthroughEnabled(value)
-                : null,
-          ),
-        ),
-      ],
       if (viewModel.supportsMenubar)
         SettingRow(
           icon: Icons.favorite_border,
@@ -51,51 +74,64 @@ class DisplayTogglesSection extends StatelessWidget {
           ),
         ),
       if (viewModel.supportsAndroidDisplay) ...[
-        SettingRow(
-          icon: Icons.picture_in_picture_alt,
-          title: '悬浮窗',
-          onTap: () =>
-              _setAndroidOverlay(context, !viewModel.androidOverlayEnabled),
-          subtitle: const Text('在其他应用上层悬浮显示实时心率,可拖动'),
-          trailing: Switch(
-            value: viewModel.androidOverlayEnabled,
-            onChanged: (value) => _setAndroidOverlay(context, value),
-          ),
-        ),
-        // 手机端的「穿透」是手指触摸而非鼠标,故与桌面端的「鼠标穿透」分开命名。
-        SettingRow(
-          enabled: viewModel.androidOverlayEnabled,
-          icon: Icons.touch_app_outlined,
-          title: '触摸穿透',
-          onTap: viewModel.androidOverlayEnabled
-              ? () => viewModel.setAndroidTouchPassthroughEnabled(
-                  !viewModel.androidTouchPassthroughEnabled,
-                )
-              : null,
-          subtitle: const Text('开启后触摸会穿透悬浮窗作用于下层内容'),
-          trailing: Switch(
-            value: viewModel.androidTouchPassthroughEnabled,
-            onChanged: viewModel.androidOverlayEnabled
-                ? viewModel.setAndroidTouchPassthroughEnabled
-                : null,
-          ),
-        ),
-        SettingRow(
-          enabled: viewModel.androidOverlayEnabled,
-          icon: Icons.vertical_align_center,
-          title: '边缘吸附',
-          onTap: viewModel.androidOverlayEnabled
-              ? () => viewModel.setAndroidEdgeSnapEnabled(
-                  !viewModel.androidEdgeSnapEnabled,
-                )
-              : null,
-          subtitle: const Text('拖动松手后自动吸附到最近的左右边缘'),
-          trailing: Switch(
-            value: viewModel.androidEdgeSnapEnabled,
-            onChanged: viewModel.androidOverlayEnabled
-                ? viewModel.setAndroidEdgeSnapEnabled
-                : null,
-          ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SettingRow(
+              icon: Icons.picture_in_picture_alt,
+              title: '悬浮窗',
+              onTap: () =>
+                  _setAndroidOverlay(context, !viewModel.androidOverlayEnabled),
+              subtitle: const Text('在其他应用上层悬浮显示实时心率,可拖动'),
+              trailing: _overlayTrailing(
+                context,
+                value: viewModel.androidOverlayEnabled,
+                onChanged: (value) => _setAndroidOverlay(context, value),
+              ),
+            ),
+            // 触摸穿透与边缘吸附仅在悬浮窗开启时展示为缩进子配置,不与悬浮窗同级。
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: viewModel.androidOverlayEnabled
+                  ? _SubSettingsGroup(
+                      key: const Key('android_overlay_sub_settings'),
+                      children: [
+                        // 手机端的「穿透」是手指触摸而非鼠标,故与桌面端的「鼠标穿透」分开命名。
+                        SettingRow(
+                          compact: true,
+                          icon: Icons.touch_app_outlined,
+                          title: '触摸穿透',
+                          onTap: () =>
+                              viewModel.setAndroidTouchPassthroughEnabled(
+                                !viewModel.androidTouchPassthroughEnabled,
+                              ),
+                          subtitle: const Text('开启后触摸会穿透悬浮窗作用于下层内容'),
+                          trailing: Switch(
+                            value: viewModel.androidTouchPassthroughEnabled,
+                            onChanged:
+                                viewModel.setAndroidTouchPassthroughEnabled,
+                          ),
+                        ),
+                        SettingRow(
+                          compact: true,
+                          icon: Icons.vertical_align_center,
+                          title: '边缘吸附',
+                          onTap: () => viewModel.setAndroidEdgeSnapEnabled(
+                            !viewModel.androidEdgeSnapEnabled,
+                          ),
+                          subtitle: const Text('拖动松手后自动吸附到最近的左右边缘'),
+                          trailing: Switch(
+                            value: viewModel.androidEdgeSnapEnabled,
+                            onChanged: viewModel.setAndroidEdgeSnapEnabled,
+                          ),
+                        ),
+                      ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
         ),
         SettingRow(
           icon: Icons.notifications_active_outlined,
@@ -153,6 +189,44 @@ class DisplayTogglesSection extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+
+  void _openOverlayStyle(BuildContext context) {
+    final callback = onOpenOverlayStyle;
+    if (callback != null) {
+      callback();
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OverlayStylePage(viewModel: viewModel),
+      ),
+    );
+  }
+
+  Widget _overlayTrailing(
+    BuildContext context, {
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          container: true,
+          child: IconButton(
+            key: const Key('open_overlay_style_button'),
+            visualDensity: VisualDensity.compact,
+            tooltip: '悬浮窗样式',
+            icon: Icon(Icons.tune_outlined, color: scheme.onSurfaceVariant),
+            onPressed: () => _openOverlayStyle(context),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        Switch(value: value, onChanged: onChanged),
+      ],
     );
   }
 
@@ -239,6 +313,42 @@ class DisplayTogglesSection extends StatelessWidget {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// 悬浮窗下属的缩进子配置组:内嵌浅底容器 + 分隔线,表达层级从属关系。
+class _SubSettingsGroup extends StatelessWidget {
+  const _SubSettingsGroup({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 0, AppSpacing.xs, AppSpacing.sm),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh.withValues(alpha: 0.55),
+          borderRadius: AppRadius.controlBorder,
+          border: Border.all(color: AppTheme.panelBorderColor(scheme)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xs,
+            vertical: 2,
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) const CardDivider(),
+                children[i],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

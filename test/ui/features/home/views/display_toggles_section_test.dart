@@ -41,7 +41,11 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: DisplayTogglesSection(viewModel: viewModel),
+            child: ListenableBuilder(
+              listenable: viewModel,
+              builder: (context, _) =>
+                  DisplayTogglesSection(viewModel: viewModel),
+            ),
           ),
         ),
       ),
@@ -113,5 +117,45 @@ void main() {
 
     expect(find.text('状态栏'), findsOneWidget);
     expect(find.text('实况通知'), findsNothing);
+  });
+
+  testWidgets('Android 悬浮窗关闭时隐藏子配置,开启后缩进展示触摸穿透与边缘吸附', (tester) async {
+    final display = FakeAndroidDisplay()..overlayPermissionGranted = true;
+    await pumpSection(tester, androidDisplay: display);
+
+    expect(find.text('悬浮窗'), findsOneWidget);
+    expect(find.byKey(const Key('android_overlay_sub_settings')), findsNothing);
+    expect(find.text('触摸穿透'), findsNothing);
+    expect(find.text('边缘吸附'), findsNothing);
+
+    await tester.tap(find.text('悬浮窗'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('android_overlay_sub_settings')),
+      findsOneWidget,
+    );
+    expect(find.text('触摸穿透'), findsOneWidget);
+    expect(find.text('边缘吸附'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('触摸穿透')).dx,
+      greaterThan(tester.getTopLeft(find.text('悬浮窗')).dx),
+      reason: '子配置应相对主开关缩进显示',
+    );
+  });
+
+  testWidgets('点击悬浮窗样式跳转按钮进入独立样式页且不误触开关', (tester) async {
+    final display = FakeAndroidDisplay()..overlayPermissionGranted = true;
+    final viewModel = await pumpSection(tester, androidDisplay: display);
+
+    final styleButton = find.byKey(const Key('open_overlay_style_button'));
+    expect(styleButton, findsOneWidget);
+
+    await tester.tap(styleButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byKey(const Key('overlay_style_page')), findsOneWidget);
+    expect(viewModel.androidOverlayEnabled, isFalse);
   });
 }

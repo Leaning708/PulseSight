@@ -144,7 +144,7 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('窄布局下语义树完整', (tester) async {
+    testWidgets('窄布局及样式独立页下语义树完整', (tester) async {
       final (owner, handle) = await _pumpWithSemantics(
         tester,
         width: 400,
@@ -152,7 +152,14 @@ void main() {
       );
 
       expect(find.byKey(const Key('home_narrow_layout')), findsOneWidget);
-      // 窄布局把样式控件与连接区放在同一个滚动视图里,滑块全部构建。
+      expect(_orphanSemanticsNodeIds(owner), isEmpty);
+
+      // 窄布局把样式控件抽到独立样式页,点击跳转按钮进入后滑块全部构建且无孤儿节点。
+      await tester.tap(find.byKey(const Key('open_overlay_style_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.byKey(const Key('overlay_style_page')), findsOneWidget);
       expect(find.byType(Slider, skipOffstage: false), findsWidgets);
       expect(_orphanSemanticsNodeIds(owner), isEmpty);
       handle.dispose();

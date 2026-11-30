@@ -198,19 +198,28 @@ class OverlayStyleControls extends StatelessWidget {
     );
   }
 
-  /// 「图形」组:心形本体的大小、透明度、间距、配色与律动。
+  /// 「图形」组:心形显隐、大小、透明度、间距、配色与律动。
   Widget _shapeGroup(BuildContext context, OverlayStyle style) {
     return _group(
       context,
       title: '图形',
       children: [
+        _toggleRow(
+          '显示图形',
+          '在悬浮窗中显示心形图形',
+          style.showHeart,
+          viewModel.setOverlayShowHeart,
+        ),
+        const SizedBox(height: AppSpacing.sm),
         ..._spaced([
           _StyleSlider(
+            id: 'heart_size',
             label: '大小',
             value: style.heartSize,
-            min: 36,
+            min: 12,
             max: 96,
-            divisions: 15,
+            divisions: 42,
+            enabled: style.showHeart,
             onChanged: viewModel.setOverlayHeartSize,
             onChangeEnd: (_) => viewModel.persistOverlayStyle(),
           ),
@@ -225,11 +234,13 @@ class OverlayStyleControls extends StatelessWidget {
             onChangeEnd: (_) => viewModel.persistOverlayStyle(),
           ),
           _StyleSlider(
+            id: 'heart_text_gap',
             label: '间距',
             value: style.heartTextGap,
             min: 0,
             max: 24,
             divisions: 12,
+            enabled: style.showHeart,
             onChanged: viewModel.setOverlayHeartTextGap,
             onChangeEnd: (_) => viewModel.persistOverlayStyle(),
           ),
@@ -249,6 +260,7 @@ class OverlayStyleControls extends StatelessWidget {
           '关闭后心形静止(心电图动画照常)',
           style.heartPulseEnabled,
           viewModel.setOverlayHeartPulseEnabled,
+          enabled: style.showHeart,
         ),
       ],
     );
@@ -262,11 +274,12 @@ class OverlayStyleControls extends StatelessWidget {
       children: [
         ..._spaced([
           _StyleSlider(
+            id: 'bpm_font_size',
             label: '大小',
             value: style.bpmFontSize,
-            min: 12,
+            min: 8,
             max: 36,
-            divisions: 12,
+            divisions: 28,
             onChanged: viewModel.setOverlayBpmFontSize,
             onChangeEnd: (_) => viewModel.persistOverlayStyle(),
           ),
@@ -396,20 +409,22 @@ class OverlayStyleControls extends StatelessWidget {
       children: [
         ..._spaced([
           _StyleSlider(
+            id: 'background_width',
             label: '宽度',
             value: style.backgroundWidth,
-            min: 100,
+            min: 30,
             max: 240,
-            divisions: 14,
+            divisions: 42,
             onChanged: viewModel.setOverlayBackgroundWidth,
             onChangeEnd: (_) => viewModel.persistOverlayStyle(),
           ),
           _StyleSlider(
+            id: 'background_height',
             label: '高度',
             value: style.backgroundHeight,
-            min: 120,
+            min: 30,
             max: 280,
-            divisions: 16,
+            divisions: 50,
             onChanged: viewModel.setOverlayBackgroundHeight,
             onChangeEnd: (_) => viewModel.persistOverlayStyle(),
           ),
@@ -616,12 +631,14 @@ class OverlayStyleControls extends StatelessWidget {
     String title,
     String subtitle,
     bool value,
-    ValueChanged<bool> onChanged,
-  ) {
+    ValueChanged<bool> onChanged, {
+    bool enabled = true,
+  }) {
     return SettingRow(
+      enabled: enabled,
       title: title,
       subtitle: Text(subtitle),
-      trailing: Switch(value: value, onChanged: onChanged),
+      trailing: Switch(value: value, onChanged: enabled ? onChanged : null),
     );
   }
 

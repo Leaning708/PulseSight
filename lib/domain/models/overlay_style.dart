@@ -57,6 +57,7 @@ enum EcgStyle {
 class OverlayStyle {
   /// 创建样式配置;各参数均有默认值。
   const OverlayStyle({
+    this.showHeart = true,
     this.heartSize = 64,
     this.bpmFontSize = 20,
     this.bpmPosition = BpmPosition.bottom,
@@ -84,6 +85,9 @@ class OverlayStyle {
     this.glowRadius = 1.0,
     this.glowOpacity = 0.5,
   });
+
+  /// 是否显示心形图形。
+  final bool showHeart;
 
   /// 心形绘制边长(逻辑像素)。
   final double heartSize;
@@ -196,6 +200,7 @@ class OverlayStyle {
   /// [bpmFontFamily] 传 null 时保留原值(与其他可空字段一致);需要
   /// 显式清空回「跟随全局字体」时传 [clearBpmFontFamily] 为 true。
   OverlayStyle copyWith({
+    bool? showHeart,
     double? heartSize,
     double? bpmFontSize,
     BpmPosition? bpmPosition,
@@ -225,6 +230,7 @@ class OverlayStyle {
     double? glowOpacity,
   }) {
     return OverlayStyle(
+      showHeart: showHeart ?? this.showHeart,
       heartSize: heartSize ?? this.heartSize,
       bpmFontSize: bpmFontSize ?? this.bpmFontSize,
       bpmPosition: bpmPosition ?? this.bpmPosition,
@@ -258,6 +264,7 @@ class OverlayStyle {
 
   /// 序列化为可经平台通道传递的映射。
   Map<String, Object?> toJson() => {
+    'showHeart': showHeart,
     'heartSize': heartSize,
     'bpmFontSize': bpmFontSize,
     'bpmPosition': bpmPosition.name,
@@ -292,6 +299,7 @@ class OverlayStyle {
         value is int ? Color(value) : fallback;
 
     return OverlayStyle(
+      showHeart: json['showHeart'] is bool ? json['showHeart'] as bool : true,
       heartSize: json['heartSize'] is num
           ? (json['heartSize'] as num).toDouble()
           : 64,
@@ -366,6 +374,7 @@ class OverlayStyle {
   @override
   bool operator ==(Object other) =>
       other is OverlayStyle &&
+      other.showHeart == showHeart &&
       other.heartSize == heartSize &&
       other.bpmFontSize == bpmFontSize &&
       other.bpmPosition == bpmPosition &&
@@ -395,6 +404,7 @@ class OverlayStyle {
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
+    showHeart,
     heartSize,
     bpmFontSize,
     bpmPosition,

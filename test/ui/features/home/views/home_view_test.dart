@@ -137,9 +137,21 @@ void main() {
       expect(find.textContaining('支持小米手环等标准 BLE 心率广播设备'), findsNothing);
     });
 
-    testWidgets('窄布局的悬浮窗样式不渲染预览,只保留六组控件', (tester) async {
+    testWidgets('窄布局将悬浮窗样式拆到独立页面且只保留六组控件', (tester) async {
       await _pump(tester, width: 400, height: 900);
 
+      // 主界面不再直接堆叠六组样式控件。
+      expect(find.byType(Slider, skipOffstage: false), findsNothing);
+      expect(
+        find.byKey(const Key('open_overlay_style_button')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('open_overlay_style_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.byKey(const Key('overlay_style_page')), findsOneWidget);
       // 预览舞台只在桌面端出现;移动端界面本身即可看到实际悬浮窗。
       expect(find.byType(OverlayStylePreview), findsNothing);
       expect(find.textContaining('预览'), findsNothing);

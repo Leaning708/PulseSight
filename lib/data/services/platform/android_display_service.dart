@@ -32,10 +32,12 @@ abstract interface class AndroidDisplay {
 
   /// 显示心率悬浮窗并开始转发数据。
   ///
-  /// [position] 为恢复的上次位置(逻辑像素),null 用系统默认位置;
+  /// [position] 为竖屏恢复的上次位置(逻辑像素),[landscapePosition] 为横屏
+  /// 恢复的上次位置(逻辑像素),null 用系统默认位置或按比例映射;
   /// [touchPassthrough]、[edgeSnap] 为显示时生效的交互选项。
   Future<void> showOverlay({
     Offset? position,
+    Offset? landscapePosition,
     bool touchPassthrough = false,
     bool edgeSnap = true,
   });
@@ -49,8 +51,11 @@ abstract interface class AndroidDisplay {
   /// 开关拖动结束后的左右边缘吸附。
   Future<void> setEdgeSnap(bool enabled);
 
-  /// 悬浮窗位置回传流(逻辑像素);拖动与吸附结束各回传一次。
+  /// 悬浮窗竖屏位置回传流(逻辑像素);拖动与吸附结束各回传一次。
   Stream<Offset> get overlayPositionStream;
+
+  /// 悬浮窗横屏位置回传流(逻辑像素);拖动与吸附结束各回传一次。
+  Stream<Offset> get overlayLandscapePositionStream;
 
   /// 开关状态栏心率通知;开启失败(未授予通知权限)时返回 false。
   Future<bool> setStatusBarEnabled(bool enabled);
@@ -108,18 +113,22 @@ class AndroidDisplayService implements AndroidDisplay {
   ///
   /// 窗口可能尚未创建或已关闭,这两项用来记住「下次显示时该用什么」。
   Offset? _position;
+  Offset? _landscapePosition;
   bool _touchPassthrough = false;
   bool _edgeSnap = true;
 
   final StreamController<Offset> _positionController =
+      StreamController<Offset>.broadcast();
+  final StreamController<Offset> _landscapePositionController =
       StreamController<Offset>.broadcast();
   StreamSubscription<dynamic>? _overlayMessageSub;
 
   /// 位置轮询定时器:显示期间定期读回窗口位置。
   Timer? _positionPollTimer;
 
-  /// 上一次上报的位置,用于去重(避免每轮都重复落盘)。
+  /// 上一次上报的竖/横屏位置,用于去重(避免每轮都重复落盘)。
   Offset? _lastReportedPosition;
+  Offset? _lastReportedLandscapePosition;
 
   static const MethodChannel _statusBarChannel = MethodChannel(
     'pulsesight/status_bar',
@@ -171,12 +180,11 @@ class AndroidDisplayService implements AndroidDisplay {
     _lastStyle = style;
     _shareOverlayState();
     if (sizeChanged) {
-      // 背景板尺寸变化时同步调整悬浮窗窗口大小。
-      final dpr = PlatformDispatcher.instance.views.first.devicePixelRatio;
+      // 背景板尺寸变化时同步调整悬浮窗窗口大小(原生 resizeOverlay 接收逻辑 dp)。
       try {
         await FlutterOverlayWindow.resizeOverlay(
-          (style.backgroundWidth * dpr).round(),
-          (style.backgroundHeight * dpr).round(),
+          style.backgroundWidth.round(),
+          style.backgroundHeight.round(),
           true,
         );
       } on Exception {
@@ -194,6 +202,10 @@ class AndroidDisplayService implements AndroidDisplay {
 
   @override
   Stream<Offset> get overlayPositionStream => _positionController.stream;
+
+  @override
+  Stream<Offset> get overlayLandscapePositionStream =>
+      _landscapePositionController.stream;
 
   @override
   Future<void> setTouchPassthrough(bool enabled) async {
@@ -222,20 +234,25 @@ class AndroidDisplayService implements AndroidDisplay {
   @override
   Future<void> showOverlay({
     Offset? position,
+    Offset? landscapePosition,
     bool touchPassthrough = false,
     bool edgeSnap = true,
   }) async {
     _position = position;
+    _landscapePosition = landscapePosition;
     _touchPassthrough = touchPassthrough;
     _edgeSnap = edgeSnap;
     // showOverlay 的尺寸单位是物理像素,需按主窗口 DPR 从逻辑像素换算。
-    final dpr = PlatformDispatcher.instance.views.first.devicePixelRatio;
-    final widthPx = (overlaySize.width * dpr).round();
-    final heightPx = (overlaySize.height * dpr).round();
+    final view = PlatformDispatcher.instance.views.first;
+    final dpr = view.devicePixelRatio;
+    final isLandscape = view.physicalSize.width > view.physicalSize.height;
+    final widthPx = (_lastStyle.backgroundWidth * dpr).round();
+    final heightPx = (_lastStyle.backgroundHeight * dpr).round();
     // 位置是「相对窗口 gravitiy(居中)的偏移」,单位逻辑像素,允许为负值,
     // 因此不在 Dart 侧夹取(会把贴左边缘的负偏移压成 0);越界由原生
     // clampParamsToScreen 按当前方向处理(见补丁说明)。
-    final startPosition = _position;
+    final startPosition = isLandscape ? _landscapePosition : _position;
+    final altPosition = isLandscape ? _position : _landscapePosition;
     await FlutterOverlayWindow.showOverlay(
       height: heightPx,
       width: widthPx,
@@ -248,6 +265,9 @@ class AndroidDisplayService implements AndroidDisplay {
       startPosition: startPosition == null
           ? null
           : OverlayPosition(startPosition.dx, startPosition.dy),
+      altPosition: altPosition == null
+          ? null
+          : OverlayPosition(altPosition.dx, altPosition.dy),
       overlayTitle: 'PulseSight 心率悬浮窗',
       visibility: NotificationVisibility.visibilitySecret,
     );
@@ -258,10 +278,14 @@ class AndroidDisplayService implements AndroidDisplay {
 
     // 已知竞态:主应用切后台的瞬间启动服务,FlutterView 可能停留在
     // 零尺寸(渲染空白且不响应触摸);延迟用 resizeOverlay 触发一次
-    // 重布局将其唤醒。
+    // 重布局将其唤醒(原生 resizeOverlay 单位为逻辑 dp)。
     Future.delayed(const Duration(milliseconds: 800), () async {
       try {
-        await FlutterOverlayWindow.resizeOverlay(widthPx, heightPx, true);
+        await FlutterOverlayWindow.resizeOverlay(
+          _lastStyle.backgroundWidth.round(),
+          _lastStyle.backgroundHeight.round(),
+          true,
+        );
       } on Exception {
         // 悬浮窗已被用户关闭,忽略。
       }
@@ -270,6 +294,8 @@ class AndroidDisplayService implements AndroidDisplay {
 
   @override
   Future<void> hideOverlay() async {
+    // 关闭前先刷一次当前位置,避免刚拖动完不足一个轮询周期就关闭导致丢位置。
+    await _pollOverlayPosition();
     _stopPositionPolling();
     _stopOverlayForwarding();
     await FlutterOverlayWindow.closeOverlay();
@@ -279,11 +305,12 @@ class AndroidDisplayService implements AndroidDisplay {
   ///
   /// 插件把「窗口位置」放在悬浮窗服务里,原生推送给 Dart 的消息会落到悬浮窗
   /// 引擎(插件的 messenger 是单例,被后启动的悬浮窗引擎覆盖),主界面收不到。
-  /// 这里改成主界面主动读取:显示期间定期 [FlutterOverlayWindow.getOverlayPosition],
+  /// 这里改成主界面主动读取:显示期间定期 [FlutterOverlayWindow.getOverlayPositionState],
   /// 位置变化才上报,拖动松手后最多 1 个轮询周期即可落盘。
   void _startPositionPolling() {
     _stopPositionPolling();
     _lastReportedPosition = null;
+    _lastReportedLandscapePosition = null;
     _positionPollTimer = Timer.periodic(
       const Duration(milliseconds: 1200),
       (_) => unawaited(_pollOverlayPosition()),
@@ -297,15 +324,23 @@ class AndroidDisplayService implements AndroidDisplay {
 
   Future<void> _pollOverlayPosition() async {
     try {
-      final position = await FlutterOverlayWindow.getOverlayPosition();
-      final current = Offset(position.x, position.y);
-      final last = _lastReportedPosition;
+      final state = await FlutterOverlayWindow.getOverlayPositionState();
+      if (state == null || !state.isUserPositioned) return;
+      final current = Offset(state.position.x, state.position.y);
+      final last = state.isLandscape
+          ? _lastReportedLandscapePosition
+          : _lastReportedPosition;
       // 亚像素抖动忽略,避免无谓落盘。
       if (last != null && (current - last).distanceSquared < 1.0) {
         return;
       }
-      _lastReportedPosition = current;
-      _positionController.add(current);
+      if (state.isLandscape) {
+        _lastReportedLandscapePosition = current;
+        _landscapePositionController.add(current);
+      } else {
+        _lastReportedPosition = current;
+        _positionController.add(current);
+      }
     } on Exception {
       // 悬浮窗已关闭,忽略。
     }
@@ -316,14 +351,23 @@ class AndroidDisplayService implements AndroidDisplay {
   /// 插件在拖动结束与吸附动画结束时各发一次 `overlay_position`,
   /// 这里只负责转发,持久化由上层决定。
   void _listenOverlayPosition() {
-    _overlayMessageSub?.cancel();
+    if (_overlayMessageSub != null) return;
     _overlayMessageSub = FlutterOverlayWindow.overlayListener.listen((message) {
       if (message is! Map) return;
       if (message['type'] != 'overlay_position') return;
+      if (message['isUserPositioned'] == false) return;
       final x = message['x'];
       final y = message['y'];
       if (x is num && y is num) {
-        _positionController.add(Offset(x.toDouble(), y.toDouble()));
+        final isLandscape = message['isLandscape'] == true;
+        final pos = Offset(x.toDouble(), y.toDouble());
+        if (isLandscape) {
+          _lastReportedLandscapePosition = pos;
+          _landscapePositionController.add(pos);
+        } else {
+          _lastReportedPosition = pos;
+          _positionController.add(pos);
+        }
       }
     });
   }
@@ -427,12 +471,17 @@ class AndroidDisplayService implements AndroidDisplay {
     _overlayMessageSub?.cancel();
     _overlayMessageSub = null;
     _positionController.close();
+    _landscapePositionController.close();
     _liveUpdateChannel.setMethodCallHandler(null);
     _liveUpdateDismissedController.close();
   }
 
   void _startOverlayForwarding() {
     _stopOverlayForwarding();
+    _lastStatus = _repository.status;
+    _lastBpm = _lastStatus == HeartRateConnection.connected
+        ? _repository.currentBpm
+        : null;
     _overlayReadingsSub = _repository.readings.listen((reading) {
       _lastBpm = reading.bpm;
       _lastStatus = HeartRateConnection.connected;

@@ -14,7 +14,6 @@ import '../view_models/home_view_model.dart';
 import 'sections/connection_section.dart';
 import 'sections/display_toggles_section.dart';
 import 'sections/overlay_style_pane.dart';
-import 'sections/overlay_style_section.dart';
 
 /// 主界面:连接管理 + 各显示端开关。
 ///
@@ -96,19 +95,6 @@ class _NarrowHomeBody extends StatelessWidget {
                       padding: EdgeInsets.zero,
                       child: DisplayTogglesSection(viewModel: viewModel),
                     ),
-                    if (viewModel.supportsDesktopOverlay ||
-                        viewModel.supportsAndroidDisplay) ...[
-                      const SizedBox(height: AppSpacing.xxl),
-                      const SectionHeader(title: '悬浮窗样式'),
-                      // 样式控件自身按组成为独立卡片,这里不再外套一层卡片,
-                      // 避免卡片嵌套过重。
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                        ),
-                        child: OverlayStyleSection(viewModel: viewModel),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -243,7 +229,10 @@ class _DesktopHomeBodyState extends State<_DesktopHomeBody> {
           keyName: 'display',
           icon: Icons.devices_outlined,
           label: '显示端',
-          pane: _DisplayPane(viewModel: vm),
+          pane: _DisplayPane(
+            viewModel: vm,
+            onOpenOverlayStyle: () => _selectKey('style'),
+          ),
         ),
       if (vm.supportsDesktopOverlay || vm.supportsAndroidDisplay)
         _DesktopNavEntry(
@@ -259,6 +248,14 @@ class _DesktopHomeBodyState extends State<_DesktopHomeBody> {
         pane: _SettingsPane(viewModel: vm),
       ),
     ];
+  }
+
+  void _selectKey(String keyName) {
+    final entries = _entries();
+    final idx = entries.indexWhere((e) => e.keyName == keyName);
+    if (idx >= 0 && idx != _selectedIndex) {
+      setState(() => _selectedIndex = idx);
+    }
   }
 
   @override
@@ -448,9 +445,11 @@ class _MonitorPane extends StatelessWidget {
 }
 
 class _DisplayPane extends StatelessWidget {
-  const _DisplayPane({required this.viewModel});
+  const _DisplayPane({required this.viewModel, this.onOpenOverlayStyle});
 
   final HomeViewModel viewModel;
+
+  final VoidCallback? onOpenOverlayStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -464,7 +463,10 @@ class _DisplayPane extends StatelessWidget {
             children: [
               _paneHeader(context, '显示端', '选择心率在哪些位置显示'),
               const SizedBox(height: AppSpacing.lg),
-              DisplayTogglesSection(viewModel: viewModel),
+              DisplayTogglesSection(
+                viewModel: viewModel,
+                onOpenOverlayStyle: onOpenOverlayStyle,
+              ),
             ],
           ),
         ),

@@ -9,7 +9,10 @@ import 'package:flutter_overlay_window/src/overlay_config.dart';
 class FlutterOverlayWindow {
   FlutterOverlayWindow._();
 
-  static final StreamController _controller = StreamController();
+  /// [PulseSight 补丁] 使用 broadcast 流:主引擎每次开关悬浮窗都会重新订阅
+  /// 位置回传流,单订阅 StreamController 在第二次 listen 时会抛
+  /// `Bad state: Stream has already been listened to.`。
+  static final StreamController _controller = StreamController.broadcast();
   static const MethodChannel _channel =
       MethodChannel("x-slayer/overlay_channel");
   static const MethodChannel _overlayChannel =
@@ -61,6 +64,7 @@ class FlutterOverlayWindow {
     OverlayDismissConfig? dismissConfig,
     PositionGravity positionGravity = PositionGravity.none,
     OverlayPosition? startPosition,
+    OverlayPosition? altPosition,
     String? notificationIcon,
   }) async {
     await _channel.invokeMethod(
@@ -77,6 +81,7 @@ class FlutterOverlayWindow {
         "notificationVisibility": visibility.name,
         "positionGravity": positionGravity.name,
         "startPosition": startPosition?.toMap(),
+        "altPosition": altPosition?.toMap(),
         "notificationIcon": notificationIcon,
       },
     );
@@ -153,13 +158,18 @@ class FlutterOverlayWindow {
     return _res;
   }
 
-  /// Update the overlay size in the screen
+  /// Update the overlay size in the screen (width and height in logical dp,
+  /// or [WindowSize.matchParent] / [WindowSize.fullCover]).
+  ///
+  /// [PulseSight 补丁] 与 `updateFlag` 同理:上游用 `_overlayChannel` 发送,
+  /// 主界面调用会因未注册而抛出 MissingPluginException。改走主引擎通道
+  /// 转发给服务侧实时调整窗口大小。
   static Future<bool?> resizeOverlay(
     int width,
     int height,
     bool enableDrag,
   ) async {
-    final bool? _res = await _overlayChannel.invokeMethod<bool?>(
+    final bool? _res = await _channel.invokeMethod<bool?>(
       'resizeOverlay',
       {
         'width': width,
@@ -205,6 +215,15 @@ class FlutterOverlayWindow {
       'getOverlayPosition',
     );
     return OverlayPosition.fromMap(_res);
+  }
+
+  /// [PulseSight 补丁] 读取悬浮窗当前位置与方向/用户拖动标记,供主界面按竖/横屏分开持久化。
+  static Future<OverlayPositionState?> getOverlayPositionState() async {
+    final Map<Object?, Object?>? res = await _channel.invokeMethod(
+      'getOverlayPosition',
+    );
+    if (res == null) return null;
+    return OverlayPositionState.fromMap(res);
   }
 
   /// Update the overlay position, size and drag in a single

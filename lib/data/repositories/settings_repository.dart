@@ -65,6 +65,15 @@ abstract final class SettingsKeys {
   /// Android 悬浮窗上次位置 Y(逻辑像素)。
   static const androidOverlayY = 'android_overlay.y';
 
+  /// Android 悬浮窗横屏上次位置 X(逻辑像素)。
+  static const androidOverlayLandscapeX = 'android_overlay.landscape_x';
+
+  /// Android 悬浮窗横屏上次位置 Y(逻辑像素)。
+  static const androidOverlayLandscapeY = 'android_overlay.landscape_y';
+
+  /// 是否显示心形图形。
+  static const overlayShowHeart = 'overlay.show_heart';
+
   /// 悬浮窗心形大小(逻辑像素)。
   static const overlayHeartSize = 'overlay.heart_size';
 
@@ -171,6 +180,9 @@ class SharedPreferencesSettingsRepository implements SettingsRepository {
     SettingsKeys.androidOverlayEdgeSnap: 'bool',
     SettingsKeys.androidOverlayX: 'double',
     SettingsKeys.androidOverlayY: 'double',
+    SettingsKeys.androidOverlayLandscapeX: 'double',
+    SettingsKeys.androidOverlayLandscapeY: 'double',
+    SettingsKeys.overlayShowHeart: 'bool',
     SettingsKeys.overlayHeartSize: 'double',
     SettingsKeys.overlayBpmFontSize: 'double',
     SettingsKeys.overlayBpmPosition: 'string',

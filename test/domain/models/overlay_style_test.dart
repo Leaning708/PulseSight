@@ -5,12 +5,23 @@ void main() {
   group('OverlayStyle', () {
     test('默认值正确', () {
       const style = OverlayStyle.defaults;
+      expect(style.showHeart, isTrue);
       expect(style.heartSize, 64);
       expect(style.bpmFontSize, 20);
       expect(style.bpmPosition, BpmPosition.bottom);
       expect(style.ecgStyle, EcgStyle.classic);
       expect(style.heartTextGap, 6);
       expect(style.glowEnabled, isTrue);
+    });
+
+    test('显示图形开关随样式保存与还原', () {
+      const style = OverlayStyle.defaults;
+      final hidden = style.copyWith(showHeart: false);
+
+      expect(hidden.showHeart, isFalse);
+      expect(OverlayStyle.fromJson(hidden.toJson()).showHeart, isFalse);
+      expect(OverlayStyle.fromJson(hidden.toJson()), hidden);
+      expect(hidden, isNot(style));
     });
 
     test('辉光开关随样式保存与还原', () {

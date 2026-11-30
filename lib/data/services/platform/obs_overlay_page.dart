@@ -181,22 +181,25 @@ const String obsOverlayHtml = r'''
     state.lastStyleJson = json;
 
     const isRow = s.bpmPosition === 'left' || s.bpmPosition === 'right';
+    const showHeart = s.showHeart !== false;
     const showBpm = s.bpmPosition !== 'hidden'; // hidden = 仅显示心形(移植 OverlayView)
     const heartFirst = s.bpmPosition === 'bottom' || s.bpmPosition === 'right';
+    const fontSize = s.bpmFontSize == null ? 20 : s.bpmFontSize;
     els.content.className = isRow ? 'row' : 'col';
     els.content.style.gap = (s.heartTextGap == null ? 6 : s.heartTextGap) + 'px';
-    els.bpmWrap.style.gap = '4px';
+    els.bpmWrap.style.gap = (fontSize < 14 ? 2 : 4) + 'px';
 
     // 内容排序(移植 OverlayView):top/left → [数字, 心形];
-    // bottom/right → [心形, 数字];hidden → 仅心形。
+    // bottom/right → [心形, 数字];hidden → 仅心形;showHeart=false → 仅数字。
     while (els.content.firstChild) els.content.removeChild(els.content.firstChild);
     if (heartFirst) {
-      els.content.appendChild(els.heartBox);
+      if (showHeart) els.content.appendChild(els.heartBox);
       if (showBpm) els.content.appendChild(els.bpmWrap);
     } else {
       if (showBpm) els.content.appendChild(els.bpmWrap);
-      els.content.appendChild(els.heartBox);
+      if (showHeart) els.content.appendChild(els.heartBox);
     }
+    els.heartBox.style.display = showHeart ? '' : 'none';
     els.bpmWrap.style.display = showBpm ? '' : 'none';
 
     // 内容不透明度(0.1 ~ 1.0,移植 OverlayView 的 Opacity;背景板独立)。
@@ -204,8 +207,12 @@ const String obsOverlayHtml = r'''
     els.content.style.opacity = opacity;
 
     // 背景板(颜色/透明度/宽高)与整体内容透明度分离(移植 OverlayView)。
-    els.panel.style.width = (s.backgroundWidth == null ? 130 : s.backgroundWidth) + 'px';
-    els.panel.style.height = (s.backgroundHeight == null ? 170 : s.backgroundHeight) + 'px';
+    const panelW = s.backgroundWidth == null ? 130 : s.backgroundWidth;
+    const panelH = s.backgroundHeight == null ? 170 : s.backgroundHeight;
+    els.panel.style.width = panelW + 'px';
+    els.panel.style.height = panelH + 'px';
+    els.panel.style.borderRadius =
+        Math.min(16, Math.min(panelW, panelH) * 0.32).toFixed(1) + 'px';
     els.panel.style.background =
         argbToCss(s.backgroundColor == null ? 0xff000000 : s.backgroundColor,
             s.backgroundOpacity == null ? 0 : s.backgroundOpacity);
@@ -220,13 +227,12 @@ const String obsOverlayHtml = r'''
     heartStateConnected = null;
 
     // 心率数字。
-    const fontSize = s.bpmFontSize == null ? 20 : s.bpmFontSize;
     els.bpmNumber.style.fontSize = fontSize + 'px';
     els.bpmNumber.style.fontWeight = Math.round(s.bpmWeight == null ? 700 : s.bpmWeight);
     els.bpmNumber.style.fontFamily = s.bpmFontFamily || 'system-ui, sans-serif';
     els.bpmNumber.style.color = argbToCss(s.bpmColor == null ? 0xffffffff : s.bpmColor);
     els.bpmNumber.style.textShadow = '0 0 4px rgba(0,0,0,0.6)';
-    els.bpmLabel.style.fontSize = Math.max(10, fontSize * 0.55) + 'px';
+    els.bpmLabel.style.fontSize = Math.min(14, Math.max(6, fontSize * 0.6)) + 'px';
     els.bpmLabel.style.fontFamily = els.bpmNumber.style.fontFamily;
     els.bpmLabel.style.color =
         argbToCss(s.bpmColor == null ? 0xffffffff : s.bpmColor, 0.7);

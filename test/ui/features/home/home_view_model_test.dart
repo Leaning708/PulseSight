@@ -308,23 +308,32 @@ class FakeAndroidDisplay implements AndroidDisplay {
 
   /// 最近一次显示悬浮窗时带入的位置与选项。
   Offset? lastPosition;
+  Offset? lastLandscapePosition;
   bool lastTouchPassthrough = false;
   bool lastEdgeSnap = true;
 
   final StreamController<Offset> positionController =
+      StreamController<Offset>.broadcast();
+  final StreamController<Offset> landscapePositionController =
       StreamController<Offset>.broadcast();
 
   @override
   Stream<Offset> get overlayPositionStream => positionController.stream;
 
   @override
+  Stream<Offset> get overlayLandscapePositionStream =>
+      landscapePositionController.stream;
+
+  @override
   Future<void> showOverlay({
     Offset? position,
+    Offset? landscapePosition,
     bool touchPassthrough = false,
     bool edgeSnap = true,
   }) async {
     calls.add('showOverlay');
     lastPosition = position;
+    lastLandscapePosition = landscapePosition;
     lastTouchPassthrough = touchPassthrough;
     lastEdgeSnap = edgeSnap;
   }
@@ -708,6 +717,7 @@ void main() {
 
     test('init 恢复持久化的悬浮窗样式', () async {
       settings.store
+        ..[SettingsKeys.overlayShowHeart] = false
         ..[SettingsKeys.overlayHeartSize] = 88.0
         ..[SettingsKeys.overlayBpmFontSize] = 28.0
         ..[SettingsKeys.overlayBpmPosition] = 'right'
@@ -716,11 +726,35 @@ void main() {
 
       await viewModel.init();
 
+      expect(viewModel.overlayStyle.showHeart, isFalse);
       expect(viewModel.overlayStyle.heartSize, 88);
       expect(viewModel.overlayStyle.bpmFontSize, 28);
       expect(viewModel.overlayStyle.bpmPosition, BpmPosition.right);
       expect(viewModel.overlayStyle.ecgStyle, EcgStyle.none);
       expect(viewModel.overlayStyle.heartTextGap, 10);
+    });
+
+    test('显示图形开关与更小尺寸下限正确生效并持久化', () async {
+      await viewModel.init();
+
+      viewModel
+        ..setOverlayShowHeart(false)
+        ..setOverlayHeartSize(12)
+        ..setOverlayBpmFontSize(8)
+        ..setOverlayBackgroundWidth(30)
+        ..setOverlayBackgroundHeight(30);
+      await viewModel.persistOverlayStyle();
+
+      expect(viewModel.overlayStyle.showHeart, isFalse);
+      expect(viewModel.overlayStyle.heartSize, 12);
+      expect(viewModel.overlayStyle.bpmFontSize, 8);
+      expect(viewModel.overlayStyle.backgroundWidth, 30);
+      expect(viewModel.overlayStyle.backgroundHeight, 30);
+      expect(settings.store[SettingsKeys.overlayShowHeart], isFalse);
+      expect(settings.store[SettingsKeys.overlayHeartSize], 12.0);
+      expect(settings.store[SettingsKeys.overlayBpmFontSize], 8.0);
+      expect(settings.store[SettingsKeys.overlayBackgroundWidth], 30.0);
+      expect(settings.store[SettingsKeys.overlayBackgroundHeight], 30.0);
     });
 
     test('init 加载系统字体列表并暴露给字体下拉', () async {
@@ -862,18 +896,24 @@ void main() {
 
     test('位置回传后持久化,重新显示时恢复', () async {
       display.positionController.add(const Offset(42, 388));
+      display.landscapePositionController.add(const Offset(180, -90));
       await Future<void>.delayed(Duration.zero);
 
       expect(settings.store[SettingsKeys.androidOverlayX], 42.0);
       expect(settings.store[SettingsKeys.androidOverlayY], 388.0);
+      expect(settings.store[SettingsKeys.androidOverlayLandscapeX], 180.0);
+      expect(settings.store[SettingsKeys.androidOverlayLandscapeY], -90.0);
 
       await viewModel.setAndroidOverlayEnabled(true);
       expect(display.lastPosition, const Offset(42, 388));
+      expect(display.lastLandscapePosition, const Offset(180, -90));
     });
 
-    test('启动时恢复上次开启的悬浮窗', () async {
+    test('启动时恢复上次开启的悬浮窗且先下发样式', () async {
       final savedSettings = FakeSettingsRepository()
-        ..store[SettingsKeys.androidOverlayEnabled] = true;
+        ..store[SettingsKeys.androidOverlayEnabled] = true
+        ..store[SettingsKeys.overlayBackgroundWidth] = 60.0
+        ..store[SettingsKeys.overlayBackgroundHeight] = 40.0;
       final restoredRepository = HeartRateRepository(
         source: FakeScenarioHeartRateSource(),
       );
@@ -886,6 +926,12 @@ void main() {
 
       expect(display.calls, contains('showOverlay'));
       expect(restored.androidOverlayEnabled, isTrue);
+      final styleIndex = display.calls.indexWhere(
+        (c) => c.startsWith('style('),
+      );
+      final showIndex = display.calls.indexOf('showOverlay');
+      expect(styleIndex, greaterThanOrEqualTo(0));
+      expect(styleIndex, lessThan(showIndex));
 
       restored.dispose();
       restoredRepository.dispose();

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/heart_rate_history.dart';
@@ -20,6 +22,7 @@ class OverlayView extends StatelessWidget {
     required this.connected,
     this.style = OverlayStyle.defaults,
     required this.history,
+    this.outerPadding = const EdgeInsets.all(4),
     this.onPanStart,
     this.onTap,
   });
@@ -36,6 +39,9 @@ class OverlayView extends StatelessWidget {
   /// 近期心率采样历史(供折线图使用)。
   final HeartRateHistory history;
 
+  /// 外层留白(桌面/预览用于容纳阴影与窗口边缘;Android 悬浮窗传 zero 以贴合窗口)。
+  final EdgeInsetsGeometry outerPadding;
+
   /// 拖动开始回调(桌面端启动系统窗口拖动)。
   final VoidCallback? onPanStart;
 
@@ -48,12 +54,16 @@ class OverlayView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cornerRadius = math.min(
+      16.0,
+      math.min(style.backgroundWidth, style.backgroundHeight) * 0.32,
+    );
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onPanStart: onPanStart == null ? null : (_) => onPanStart!(),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.all(4),
+        padding: outerPadding,
         // 背景板:颜色与透明度均可调;透明度 0 = 无背景板(纯透明)。
         // 背景板尺寸由样式决定,与悬浮窗窗口一致;内容超出时等比缩小。
         child: FittedBox(
@@ -65,7 +75,7 @@ class OverlayView extends StatelessWidget {
               color: style.backgroundColor.withValues(
                 alpha: style.backgroundOpacity.clamp(0.0, 1.0),
               ),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(cornerRadius),
             ),
             child: Opacity(
               opacity: style.contentOpacity.clamp(0.1, 1.0),
@@ -73,27 +83,30 @@ class OverlayView extends StatelessWidget {
                 bpm: connected ? bpm : null,
                 builder: (context, pulse, phase) {
                   final theme = Theme.of(context);
-                  final heart = HeartbeatHeart(
-                    size: style.heartSize,
-                    bpm: connected ? bpm : null,
-                    ecgStyle: style.ecgStyle,
-                    heartColor: style.heartColor,
-                    ecgColor: style.ecgColor,
-                    // 始终传入实时相位:律动关闭时心形缩放由 painter 内部
-                    // 固定为 1.0,心电图仍按文档约定照常动画
-                    // (此前冻结在相位 0 会让 ECG 隐形并留下起点白点)。
-                    pulsePhase: phase,
-                    heartPulseEnabled: style.heartPulseEnabled,
-                    glowEnabled: style.glowEnabled,
-                    glowRadius: style.glowRadius,
-                    glowOpacity: style.glowOpacity,
-                  );
+                  final heart = style.showHeart
+                      ? HeartbeatHeart(
+                          size: style.heartSize,
+                          bpm: connected ? bpm : null,
+                          ecgStyle: style.ecgStyle,
+                          heartColor: style.heartColor,
+                          ecgColor: style.ecgColor,
+                          // 始终传入实时相位:律动关闭时心形缩放由 painter 内部
+                          // 固定为 1.0,心电图仍按文档约定照常动画
+                          // (此前冻结在相位 0 会让 ECG 隐形并留下起点白点)。
+                          pulsePhase: phase,
+                          heartPulseEnabled: style.heartPulseEnabled,
+                          glowEnabled: style.glowEnabled,
+                          glowRadius: style.glowRadius,
+                          glowOpacity: style.glowOpacity,
+                        )
+                      : null;
                   final shadow = Shadow(
                     blurRadius: 4,
                     color: Colors.black.withValues(alpha: 0.6),
                   );
                   final numberStyle = theme.textTheme.titleLarge?.copyWith(
                     fontSize: style.bpmFontSize,
+                    height: 1.1,
                     fontWeight: _numberWeight,
                     fontFamily: style.bpmFontFamily,
                     color: style.bpmColor,
@@ -101,6 +114,8 @@ class OverlayView extends StatelessWidget {
                     shadows: [shadow],
                   );
                   final labelStyle = theme.textTheme.labelSmall?.copyWith(
+                    fontSize: (style.bpmFontSize * 0.6).clamp(6.0, 14.0),
+                    height: 1.1,
                     color: style.bpmColor.withValues(alpha: 0.7),
                     shadows: [shadow],
                   );
@@ -110,6 +125,7 @@ class OverlayView extends StatelessWidget {
                     showLabel: style.showBpmLabel,
                     numberStyle: numberStyle,
                     labelStyle: labelStyle,
+                    spacing: style.bpmFontSize < 14 ? 2.0 : 4.0,
                   );
                   // 文字律动可关:关闭时数字静止(不参与脉冲缩放)。
                   final bpmWidget = style.bpmPulseEnabled
@@ -117,47 +133,53 @@ class OverlayView extends StatelessWidget {
                       : bpmContent;
 
                   final Widget content;
-                  switch (style.bpmPosition) {
-                    case BpmPosition.top:
-                      content = Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          bpmWidget,
-                          SizedBox(height: style.heartTextGap),
-                          heart,
-                        ],
-                      );
-                    case BpmPosition.left:
-                      content = Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          bpmWidget,
-                          SizedBox(width: style.heartTextGap),
-                          heart,
-                        ],
-                      );
-                    case BpmPosition.right:
-                      content = Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          heart,
-                          SizedBox(width: style.heartTextGap),
-                          bpmWidget,
-                        ],
-                      );
-                    case BpmPosition.hidden:
-                      content = heart;
-                    case BpmPosition.bottom:
-                      content = Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          heart,
-                          SizedBox(height: style.heartTextGap),
-                          bpmWidget,
-                        ],
-                      );
+                  if (heart == null) {
+                    content = style.bpmPosition == BpmPosition.hidden
+                        ? const SizedBox.shrink()
+                        : bpmWidget;
+                  } else {
+                    switch (style.bpmPosition) {
+                      case BpmPosition.top:
+                        content = Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            bpmWidget,
+                            SizedBox(height: style.heartTextGap),
+                            heart,
+                          ],
+                        );
+                      case BpmPosition.left:
+                        content = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            bpmWidget,
+                            SizedBox(width: style.heartTextGap),
+                            heart,
+                          ],
+                        );
+                      case BpmPosition.right:
+                        content = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            heart,
+                            SizedBox(width: style.heartTextGap),
+                            bpmWidget,
+                          ],
+                        );
+                      case BpmPosition.hidden:
+                        content = heart;
+                      case BpmPosition.bottom:
+                        content = Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            heart,
+                            SizedBox(height: style.heartTextGap),
+                            bpmWidget,
+                          ],
+                        );
+                    }
                   }
 
                   final contentBlock = FittedBox(

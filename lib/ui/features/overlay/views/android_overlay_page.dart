@@ -15,6 +15,29 @@ class AndroidOverlayPage extends StatefulWidget {
   /// 创建悬浮窗页面。
   const AndroidOverlayPage({super.key});
 
+  /// 解析并应用来自悬浮窗共享通道的消息。
+  ///
+  /// 原生服务在拖动松手 / 吸附动画结束时也会经同一通道发送
+  /// `{'type': 'overlay_position', ...}`,此类位置回传消息不含心率与
+  /// 连接状态,必须忽略,避免把当前心率误重置为未连接。
+  @visibleForTesting
+  static void applyOverlayMessage(OverlayViewModel viewModel, dynamic message) {
+    if (message is! Map) return;
+    if (message['type'] == 'overlay_position') return;
+    final styleJson = message['style'];
+    if (styleJson is Map) {
+      viewModel.setStyle(
+        OverlayStyle.fromJson(Map<Object?, Object?>.from(styleJson)),
+      );
+    }
+    if (message.containsKey('status') || message.containsKey('bpm')) {
+      viewModel.update(
+        bpm: message['bpm'] as int?,
+        connected: message['status'] == 'connected',
+      );
+    }
+  }
+
   @override
   State<AndroidOverlayPage> createState() => _AndroidOverlayPageState();
 }
@@ -38,17 +61,7 @@ class _AndroidOverlayPageState extends State<AndroidOverlayPage> {
   }
 
   void _onMessage(dynamic message) {
-    if (message is! Map) return;
-    final styleJson = message['style'];
-    if (styleJson is Map) {
-      _viewModel.setStyle(
-        OverlayStyle.fromJson(Map<Object?, Object?>.from(styleJson)),
-      );
-    }
-    _viewModel.update(
-      bpm: message['bpm'] as int?,
-      connected: message['status'] == 'connected',
-    );
+    AndroidOverlayPage.applyOverlayMessage(_viewModel, message);
   }
 
   @override
@@ -63,6 +76,7 @@ class _AndroidOverlayPageState extends State<AndroidOverlayPage> {
             connected: _viewModel.connected,
             style: _viewModel.style,
             history: _viewModel.history,
+            outerPadding: EdgeInsets.zero,
           ),
         ),
       ),

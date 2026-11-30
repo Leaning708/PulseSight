@@ -110,10 +110,15 @@ class HomeViewModel extends ChangeNotifier {
 
   bool _androidEdgeSnapEnabled = true;
 
-  /// 悬浮窗上次位置(逻辑像素);null = 尚未记录。
+  /// 悬浮窗竖屏上次位置(逻辑像素);null = 尚未记录。
   Offset? _androidOverlayPosition;
 
+  /// 悬浮窗横屏上次位置(逻辑像素);null = 尚未记录。
+  Offset? _androidOverlayLandscapePosition;
+
   StreamSubscription<Offset>? _overlayPositionSub;
+
+  StreamSubscription<Offset>? _overlayLandscapePositionSub;
 
   bool _statusBarEnabled = false;
 
@@ -390,9 +395,15 @@ class HomeViewModel extends ChangeNotifier {
     if (overlayX != null && overlayY != null) {
       _androidOverlayPosition = Offset(overlayX, overlayY);
     }
+    final landscapeX = values[SettingsKeys.androidOverlayLandscapeX] as double?;
+    final landscapeY = values[SettingsKeys.androidOverlayLandscapeY] as double?;
+    if (landscapeX != null && landscapeY != null) {
+      _androidOverlayLandscapePosition = Offset(landscapeX, landscapeY);
+    }
     _obsOverlayEnabled =
         (values[SettingsKeys.obsOverlayEnabled] as bool?) ?? false;
     _overlayStyle = OverlayStyle(
+      showHeart: (values[SettingsKeys.overlayShowHeart] as bool?) ?? true,
       heartSize: (values[SettingsKeys.overlayHeartSize] as double?) ?? 64,
       bpmFontSize: (values[SettingsKeys.overlayBpmFontSize] as double?) ?? 20,
       bpmPosition: BpmPosition.fromString(
@@ -457,7 +468,18 @@ class HomeViewModel extends ChangeNotifier {
     );
     notifyListeners();
 
+    // 先订阅位置回传流,确保恢复悬浮窗时的初始位置回传不会漏接。
+    final android = _androidDisplay;
+    if (android != null) {
+      _overlayPositionSub ??= android.overlayPositionStream.listen(
+        _onOverlayPositionChanged,
+      );
+      _overlayLandscapePositionSub ??= android.overlayLandscapePositionStream
+          .listen(_onOverlayLandscapePositionChanged);
+    }
+
     // 恢复上次会话开启的显示端(Android 悬浮窗需手动开启)。
+    await _androidDisplay?.setStyle(resolvedOverlayStyle);
     if (_desktopOverlayEnabled) {
       await _desktopOverlay?.show(passthrough: _mousePassthroughEnabled);
       await _desktopOverlay?.setStyle(resolvedOverlayStyle);
@@ -472,6 +494,7 @@ class HomeViewModel extends ChangeNotifier {
       if (granted) {
         await _androidDisplay.showOverlay(
           position: _androidOverlayPosition,
+          landscapePosition: _androidOverlayLandscapePosition,
           touchPassthrough: _androidTouchPassthroughEnabled,
           edgeSnap: _androidEdgeSnapEnabled,
         );
@@ -519,7 +542,6 @@ class HomeViewModel extends ChangeNotifier {
         _obsOverlayEnabled = false;
       }
     }
-    await _androidDisplay?.setStyle(resolvedOverlayStyle);
 
     // 恢复历史状态时也保证互斥:旧版本可能同时开启两个通知栏显示端,
     // 这里按「实况通知 > 状态栏」的优先级只保留一个。
@@ -534,13 +556,6 @@ class HomeViewModel extends ChangeNotifier {
       notifyListeners();
     }
 
-    // Android 悬浮窗:把上次的穿透/吸附/位置状态交给显示端,并订阅位置回传。
-    final android = _androidDisplay;
-    if (android != null) {
-      _overlayPositionSub = android.overlayPositionStream.listen(
-        _onOverlayPositionChanged,
-      );
-    }
     _heartRateHistory.maxLength = _overlayStyle.chartSampleCount;
     notifyListeners();
 
@@ -745,6 +760,7 @@ class HomeViewModel extends ChangeNotifier {
       // 显示时带入上次位置与当前交互选项。
       await _androidDisplay?.showOverlay(
         position: _androidOverlayPosition,
+        landscapePosition: _androidOverlayLandscapePosition,
         touchPassthrough: _androidTouchPassthroughEnabled,
         edgeSnap: _androidEdgeSnapEnabled,
       );
@@ -757,11 +773,22 @@ class HomeViewModel extends ChangeNotifier {
     return true;
   }
 
-  /// 悬浮窗位置变化:记录并持久化,下次显示从该位置恢复。
+  /// 悬浮窗竖屏位置变化:记录并持久化,下次显示从该位置恢复。
   void _onOverlayPositionChanged(Offset position) {
     _androidOverlayPosition = position;
     unawaited(_settings.setValue(SettingsKeys.androidOverlayX, position.dx));
     unawaited(_settings.setValue(SettingsKeys.androidOverlayY, position.dy));
+  }
+
+  /// 悬浮窗横屏位置变化:记录并持久化,横屏显示或旋转到横屏时恢复。
+  void _onOverlayLandscapePositionChanged(Offset position) {
+    _androidOverlayLandscapePosition = position;
+    unawaited(
+      _settings.setValue(SettingsKeys.androidOverlayLandscapeX, position.dx),
+    );
+    unawaited(
+      _settings.setValue(SettingsKeys.androidOverlayLandscapeY, position.dy),
+    );
   }
 
   /// 开关 Android 悬浮窗触摸穿透并持久化。
@@ -900,17 +927,23 @@ class HomeViewModel extends ChangeNotifier {
     );
   }
 
+  /// 更新是否显示心形图形并持久化。
+  void setOverlayShowHeart(bool value) {
+    _applyOverlayStyle(_overlayStyle.copyWith(showHeart: value));
+    persistOverlayStyle();
+  }
+
   /// 更新心形大小(仅更新状态与推送,拖动结束由 [persistOverlayStyle] 落盘)。
   void setOverlayHeartSize(double value) {
     _applyOverlayStyle(
-      _overlayStyle.copyWith(heartSize: value.clamp(36.0, 96.0)),
+      _overlayStyle.copyWith(heartSize: value.clamp(12.0, 96.0)),
     );
   }
 
   /// 更新心率数字字号。
   void setOverlayBpmFontSize(double value) {
     _applyOverlayStyle(
-      _overlayStyle.copyWith(bpmFontSize: value.clamp(12.0, 36.0)),
+      _overlayStyle.copyWith(bpmFontSize: value.clamp(8.0, 36.0)),
     );
   }
 
@@ -962,14 +995,14 @@ class HomeViewModel extends ChangeNotifier {
   /// 更新背景板宽度(仅更新状态与推送,拖动结束由 [persistOverlayStyle] 落盘)。
   void setOverlayBackgroundWidth(double value) {
     _applyOverlayStyle(
-      _overlayStyle.copyWith(backgroundWidth: value.clamp(100.0, 240.0)),
+      _overlayStyle.copyWith(backgroundWidth: value.clamp(30.0, 240.0)),
     );
   }
 
   /// 更新背景板高度(仅更新状态与推送,拖动结束由 [persistOverlayStyle] 落盘)。
   void setOverlayBackgroundHeight(double value) {
     _applyOverlayStyle(
-      _overlayStyle.copyWith(backgroundHeight: value.clamp(120.0, 280.0)),
+      _overlayStyle.copyWith(backgroundHeight: value.clamp(30.0, 280.0)),
     );
   }
 
@@ -1125,6 +1158,10 @@ class HomeViewModel extends ChangeNotifier {
   /// 将当前样式持久化。
   Future<void> persistOverlayStyle() async {
     await _settings.setValue(
+      SettingsKeys.overlayShowHeart,
+      _overlayStyle.showHeart,
+    );
+    await _settings.setValue(
       SettingsKeys.overlayHeartSize,
       _overlayStyle.heartSize,
     );
@@ -1243,6 +1280,7 @@ class HomeViewModel extends ChangeNotifier {
     _errorsSub?.cancel();
     _modeSub?.cancel();
     _overlayPositionSub?.cancel();
+    _overlayLandscapePositionSub?.cancel();
     _liveUpdateDismissedSub?.cancel();
     _appMenu?.setToggleHandler(null);
     _appMenu?.setRefreshHandler(null);

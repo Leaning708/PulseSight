@@ -16,6 +16,7 @@ class SettingRow extends StatelessWidget {
     required this.trailing,
     this.onTap,
     this.enabled = true,
+    this.compact = false,
   });
 
   /// 行首图标;null 时不渲染。
@@ -42,6 +43,9 @@ class SettingRow extends StatelessWidget {
   /// (`windows/runner/main.cpp` 改用 Skia),此处仍保持无图层实现。
   final bool enabled;
 
+  /// 是否使用紧凑子行间距(用于从属子配置行)。
+  final bool compact;
+
   /// 禁用态的颜色衰减系数。
   static const double _disabledAlpha = 0.55;
 
@@ -58,19 +62,24 @@ class SettingRow extends StatelessWidget {
     final subtitleStyle = theme.textTheme.bodySmall?.copyWith(
       color: fade(scheme.onSurfaceVariant),
     );
+    final gap = compact ? AppSpacing.md : AppSpacing.lg;
     return InkWell(
       onTap: enabled ? onTap : null,
       borderRadius: AppRadius.controlBorder,
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: AppSpacing.sm,
-          vertical: AppSpacing.md,
+          vertical: compact ? AppSpacing.sm : AppSpacing.md,
         ),
         child: Row(
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 20, color: fade(scheme.onSurfaceVariant)),
-              const SizedBox(width: AppSpacing.lg),
+              Icon(
+                icon,
+                size: compact ? 18 : 20,
+                color: fade(scheme.onSurfaceVariant),
+              ),
+              SizedBox(width: gap),
             ],
             Expanded(
               child: Column(
@@ -87,7 +96,7 @@ class SettingRow extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: AppSpacing.lg),
+            SizedBox(width: gap),
             trailing,
           ],
         ),

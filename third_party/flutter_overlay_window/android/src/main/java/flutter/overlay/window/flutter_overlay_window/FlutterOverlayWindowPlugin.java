@@ -103,6 +103,7 @@ public class FlutterOverlayWindowPlugin implements
             Map<String, Object> dismissConfig = call.argument("dismissConfig");
             String positionGravity = call.argument("positionGravity");
             Map<String, Integer> startPosition = call.argument("startPosition");
+            Map<String, Integer> altPosition = call.argument("altPosition");
             int startX = startPosition != null ? startPosition.getOrDefault("x", OverlayConstants.DEFAULT_XY) : OverlayConstants.DEFAULT_XY;
             int startY = startPosition != null ? startPosition.getOrDefault("y", OverlayConstants.DEFAULT_XY) : OverlayConstants.DEFAULT_XY;
 
@@ -124,6 +125,11 @@ public class FlutterOverlayWindowPlugin implements
             intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
             intent.putExtra("startX", startX);
             intent.putExtra("startY", startY);
+            if (altPosition != null && altPosition.containsKey("x") && altPosition.containsKey("y")) {
+                intent.putExtra("hasAltPosition", true);
+                intent.putExtra("altX", altPosition.get("x"));
+                intent.putExtra("altY", altPosition.get("y"));
+            }
             context.startService(intent);
             result.success(null);
         } else if (call.method.equals("updateNotification")) {
@@ -153,6 +159,16 @@ public class FlutterOverlayWindowPlugin implements
             // 让「触摸穿透」开关在窗口显示期间即时生效。
             String flag = call.argument("flag");
             result.success(OverlayService.setOverlayFlag(flag));
+        } else if (call.method.equals("resizeOverlay")) {
+            // [PulseSight 补丁] 主界面调整背景板宽高时需要从主引擎通道
+            // 触发悬浮窗尺寸变更(参数单位为逻辑 dp)。
+            Integer width = call.argument("width");
+            Integer height = call.argument("height");
+            Boolean enableDrag = call.argument("enableDrag");
+            result.success(OverlayService.resizeOverlay(
+                    width != null ? width : -1,
+                    height != null ? height : -1,
+                    enableDrag != null ? enableDrag : true));
         } else if (call.method.equals("getOverlayPosition")) {
             result.success(OverlayService.getCurrentPosition());
         } else if (call.method.equals("updateOverlay")) {

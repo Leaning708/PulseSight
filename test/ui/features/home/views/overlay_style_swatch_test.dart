@@ -204,4 +204,31 @@ void main() {
       );
     });
   });
+
+  group('显示图形开关与紧凑尺寸下限', () {
+    testWidgets('关闭显示图形后禁用图形大小与间距滑块', (tester) async {
+      final viewModel = await pumpControls(tester, width: 400);
+
+      Slider sliderOf(String id) => tester.widget<Slider>(
+        find.descendant(
+          of: find.byKey(Key('style_slider_$id')),
+          matching: find.byType(Slider),
+        ),
+      );
+
+      expect(sliderOf('heart_size').min, 12);
+      expect(sliderOf('bpm_font_size').min, 8);
+      expect(sliderOf('background_width').min, 30);
+      expect(sliderOf('background_height').min, 30);
+      expect(sliderOf('heart_size').onChanged, isNotNull);
+      expect(sliderOf('heart_text_gap').onChanged, isNotNull);
+
+      viewModel.setOverlayShowHeart(false);
+      await tester.pumpAndSettle();
+
+      expect(viewModel.overlayStyle.showHeart, isFalse);
+      expect(sliderOf('heart_size').onChanged, isNull);
+      expect(sliderOf('heart_text_gap').onChanged, isNull);
+    });
+  });
 }

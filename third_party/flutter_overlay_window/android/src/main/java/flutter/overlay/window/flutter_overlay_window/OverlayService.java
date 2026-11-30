@@ -84,6 +84,14 @@ public class OverlayService extends Service implements View.OnTouchListener {
     private int dragSlopSquared = 576; // (24px)^2, overwritten by system touch slop in onCreate
     private static final float MAXIMUM_OPACITY_ALLOWED_FOR_S_AND_HIGHER = 0.8f;
     private Point szWindow = new Point();
+    private int lastScreenWidth = 0;
+    private int lastScreenHeight = 0;
+    private boolean hasSavedPortraitPos = false;
+    private int savedPortraitX = 0;
+    private int savedPortraitY = 0;
+    private boolean hasSavedLandscapePos = false;
+    private int savedLandscapeX = 0;
+    private int savedLandscapeY = 0;
     private Timer mTrayAnimationTimer;
     private TrayAnimationTimerTask mTrayTimerTask;
 
@@ -139,6 +147,11 @@ public class OverlayService extends Service implements View.OnTouchListener {
 
         int startX = intent.getIntExtra("startX", OverlayConstants.DEFAULT_XY);
         int startY = intent.getIntExtra("startY", OverlayConstants.DEFAULT_XY);
+        boolean hasAltPosition = intent.getBooleanExtra("hasAltPosition", false);
+        int altX = intent.getIntExtra("altX", 0);
+        int altY = intent.getIntExtra("altY", 0);
+        hasSavedPortraitPos = false;
+        hasSavedLandscapePos = false;
 
         isRunning = true;
         Log.d("onStartCommand", "Service started");
@@ -190,14 +203,39 @@ public class OverlayService extends Service implements View.OnTouchListener {
             display.getMetrics(dm);
             szWindow.set(dm.widthPixels, dm.heightPixels);
         }
+        lastScreenWidth = szWindow.x;
+        lastScreenHeight = szWindow.y;
+        boolean initialPortrait = inPortrait();
+        if (startX != OverlayConstants.DEFAULT_XY && startY != OverlayConstants.DEFAULT_XY) {
+            if (initialPortrait) {
+                hasSavedPortraitPos = true;
+                savedPortraitX = startX;
+                savedPortraitY = startY;
+            } else {
+                hasSavedLandscapePos = true;
+                savedLandscapeX = startX;
+                savedLandscapeY = startY;
+            }
+        }
+        if (hasAltPosition) {
+            if (initialPortrait) {
+                hasSavedLandscapePos = true;
+                savedLandscapeX = altX;
+                savedLandscapeY = altY;
+            } else {
+                hasSavedPortraitPos = true;
+                savedPortraitX = altX;
+                savedPortraitY = altY;
+            }
+        }
         fullCoverHeight = windowSetup.getHeight() == -1999;
         int dx = startX == OverlayConstants.DEFAULT_XY ? 0 : startX;
-        int dy = startY == OverlayConstants.DEFAULT_XY ? -statusBarHeightPx() : startY;
+        int dy = startY == OverlayConstants.DEFAULT_XY ? 0 : startY;
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 windowSetup.getWidth() == -1999 ? -1 : windowSetup.getWidth(),
                 windowSetup.getHeight() != -1999 ? windowSetup.getHeight() : screenHeight(),
                 0,
-                -statusBarHeightPx(),
+                0,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
                 windowSetup.getFlag() | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -205,6 +243,12 @@ public class OverlayService extends Service implements View.OnTouchListener {
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
         );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            params.setFitInsetsTypes(0);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && windowSetup.getFlag() == clickableFlag) {
             params.alpha = MAXIMUM_OPACITY_ALLOWED_FOR_S_AND_HIGHER;
         }
@@ -314,13 +358,40 @@ public class OverlayService extends Service implements View.OnTouchListener {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        int oldW = lastScreenWidth > 0 ? lastScreenWidth : szWindow.x;
+        int oldH = lastScreenHeight > 0 ? lastScreenHeight : szWindow.y;
         refreshDisplayMetrics();
-        // [PulseSight 补丁] 旋转后窗口可能落在新的屏幕范围之外(例如横屏
-        // 靠右的位置换到竖屏),按新边界重新夹取一次。
+        int newW = szWindow.x;
+        int newH = szWindow.y;
+        boolean wasPortrait = oldH >= oldW;
+        boolean nowPortrait = newH >= newW;
+        lastScreenWidth = newW;
+        lastScreenHeight = newH;
+        // [PulseSight 补丁] 横竖屏旋转时优先恢复目标方向已保存的位置;
+        // 若尚未在该方向拖动过,按相对屏幕比例映射到新尺寸(避免居中/贴边漂移)。
         if (instance != null && instance.flutterView != null
                 && instance.windowManager != null && instance.isOverlayWindowVisible) {
             WindowManager.LayoutParams params =
                     (WindowManager.LayoutParams) instance.flutterView.getLayoutParams();
+            if (wasPortrait != nowPortrait) {
+                if (nowPortrait && instance.hasSavedPortraitPos) {
+                    params.x = instance.dpToPx(instance.savedPortraitX);
+                    params.y = instance.dpToPx(instance.savedPortraitY);
+                } else if (!nowPortrait && instance.hasSavedLandscapePos) {
+                    params.x = instance.dpToPx(instance.savedLandscapeX);
+                    params.y = instance.dpToPx(instance.savedLandscapeY);
+                } else if (oldW > 0 && oldH > 0 && newW > 0 && newH > 0) {
+                    int width = OverlayBounds.resolveSize(params.width, instance.flutterView.getWidth(), newW);
+                    int height = OverlayBounds.resolveSize(params.height, instance.flutterView.getHeight(), newH);
+                    int gravity = instance.windowSetup.getGravity();
+                    int horizontal = (gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT ? 1
+                            : (gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.LEFT ? -1 : 0;
+                    int vertical = (gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM ? 1
+                            : (gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.TOP ? -1 : 0;
+                    params.x = OverlayBounds.scalePosition(params.x, width, oldW, newW, 0, newW, horizontal);
+                    params.y = OverlayBounds.scalePosition(params.y, height, oldH, newH, 0, newH, vertical);
+                }
+            }
             instance.clampParamsToScreen(params);
             instance.windowManager.updateViewLayout(instance.flutterView, params);
             instance.reportOverlayPosition(params);
@@ -329,24 +400,15 @@ public class OverlayService extends Service implements View.OnTouchListener {
     }
 
     /**
-     * Get safe boundaries for overlay positioning that respect system bars
+     * Get safe boundaries for overlay positioning.
+     *
+     * [PulseSight 补丁] 使用完整屏幕坐标系 [0, 0, width, height],并配合
+     * `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` 与 `setFitInsetsTypes(0)`,
+     * 避免横屏/竖屏下因状态栏与导航栏预留导致悬浮窗无法靠上或靠下贴边。
      */
     private int[] getSafeBoundaries() {
-        // [PulseSight 补丁] 边界必须按当前方向计算,旋转后不能沿用旧值。
         refreshDisplayMetrics();
-        int screenWidth = szWindow.x;
-        int screenHeight = szWindow.y;
-        int statusBarHeight = statusBarHeightPx();
-        int navigationBarHeight = inPortrait() ? navigationBarHeightPx() : 0;
-
-        // Calculate usable area boundaries
-        int leftBound = 0;
-        int rightBound = screenWidth;
-        int topBound = statusBarHeight; // Account for status bar
-        int bottomBound = screenHeight - navigationBarHeight; // Account for navigation bar
-
-
-        return new int[]{leftBound, topBound, rightBound, bottomBound};
+        return new int[]{0, 0, szWindow.x, szWindow.y};
     }
 
     /**
@@ -563,25 +625,38 @@ public class OverlayService extends Service implements View.OnTouchListener {
         }
     }
 
-    private void resizeOverlay(int width, int height, boolean enableDrag, MethodChannel.Result result) {
-        if (windowManager != null) {
-            WindowManager.LayoutParams params = (WindowManager.LayoutParams) flutterView.getLayoutParams();
-            params.width = (width == -1999 || width == -1) ? -1 : dpToPx(width);
-            fullCoverHeight = height == -1999;
-            params.height = (height == -1999 || height == -1) ? -1 : dpToPx(height);
-            windowSetup.setEnableDrag(enableDrag);
-            rememberVisibleDimensions(params);
-            if (!isOverlayWindowVisible) {
-                params.width = 0;
-                params.height = 0;
-            } else {
-                clampParamsToScreen(params);
-            }
-            windowManager.updateViewLayout(flutterView, params);
-            result.success(true);
-        } else {
-            result.success(false);
+    /**
+     * [PulseSight 补丁] 供主界面调用的静态入口:按逻辑 dp 调整悬浮窗宽高。
+     */
+    public static boolean resizeOverlay(int width, int height, boolean enableDrag) {
+        if (instance == null) {
+            return false;
         }
+        return instance.applyResizeOverlay(width, height, enableDrag);
+    }
+
+    private void resizeOverlay(int width, int height, boolean enableDrag, MethodChannel.Result result) {
+        result.success(applyResizeOverlay(width, height, enableDrag));
+    }
+
+    private boolean applyResizeOverlay(int width, int height, boolean enableDrag) {
+        if (windowManager == null || flutterView == null) {
+            return false;
+        }
+        WindowManager.LayoutParams params = (WindowManager.LayoutParams) flutterView.getLayoutParams();
+        params.width = (width == -1999 || width == -1) ? -1 : dpToPx(width);
+        fullCoverHeight = height == -1999;
+        params.height = (height == -1999 || height == -1) ? -1 : dpToPx(height);
+        windowSetup.setEnableDrag(enableDrag);
+        rememberVisibleDimensions(params);
+        if (!isOverlayWindowVisible) {
+            params.width = 0;
+            params.height = 0;
+        } else {
+            clampParamsToScreen(params);
+        }
+        windowManager.updateViewLayout(flutterView, params);
+        return true;
     }
 
     private void moveOverlay(int x, int y, MethodChannel.Result result) {
@@ -600,12 +675,32 @@ public class OverlayService extends Service implements View.OnTouchListener {
     }
 
 
-    public static Map<String, Double> getCurrentPosition() {
+    private void recordCurrentOrientationPosition(WindowManager.LayoutParams params) {
+        int dpX = Math.round((float) pxToDp(params.x));
+        int dpY = Math.round((float) pxToDp(params.y));
+        if (inPortrait()) {
+            hasSavedPortraitPos = true;
+            savedPortraitX = dpX;
+            savedPortraitY = dpY;
+        } else {
+            hasSavedLandscapePos = true;
+            savedLandscapeX = dpX;
+            savedLandscapeY = dpY;
+        }
+    }
+
+    private boolean isCurrentOrientationUserPositioned() {
+        return inPortrait() ? hasSavedPortraitPos : hasSavedLandscapePos;
+    }
+
+    public static Map<String, Object> getCurrentPosition() {
         if (instance != null && instance.flutterView != null) {
             WindowManager.LayoutParams params = (WindowManager.LayoutParams) instance.flutterView.getLayoutParams();
-            Map<String, Double> position = new HashMap<>();
+            Map<String, Object> position = new HashMap<>();
             position.put("x", instance.pxToDp(params.x));
             position.put("y", instance.pxToDp(params.y));
+            position.put("isLandscape", !instance.inPortrait());
+            position.put("isUserPositioned", instance.isCurrentOrientationUserPositioned());
             return position;
         }
         return null;
@@ -875,6 +970,9 @@ public class OverlayService extends Service implements View.OnTouchListener {
     }
 
     private boolean inPortrait() {
+        if (szWindow.x > 0 && szWindow.y > 0) {
+            return szWindow.y >= szWindow.x;
+        }
         return mResources.getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
     }
 
@@ -1034,7 +1132,8 @@ public class OverlayService extends Service implements View.OnTouchListener {
                     }
                 }
                 if (wasDragging) {
-                    // [PulseSight 补丁] 拖动结束后把最终位置回传 Dart 侧持久化。
+                    // [PulseSight 补丁] 拖动结束后记录当前方向位置并回传 Dart 侧持久化。
+                    recordCurrentOrientationPosition(params);
                     reportOverlayPosition(params);
                 }
                 return wasDragging;
@@ -1054,6 +1153,8 @@ public class OverlayService extends Service implements View.OnTouchListener {
             message.put("type", "overlay_position");
             message.put("x", pxToDp(params.x));
             message.put("y", pxToDp(params.y));
+            message.put("isLandscape", !inPortrait());
+            message.put("isUserPositioned", isCurrentOrientationUserPositioned());
             windowSetup.getMessenger().send(message);
         } catch (Exception e) {
             Log.w("OverlayService", "reportOverlayPosition failed: " + e.getMessage());
@@ -1223,7 +1324,8 @@ public class OverlayService extends Service implements View.OnTouchListener {
                         windowManager.updateViewLayout(flutterView, params);
                     }
                     // [PulseSight 补丁] 吸附动画结束的最终位置才是用户看到的,
-                    // 在此再回传一次,避免持久化成吸附前的坐标。
+                    // 在此记录并再回传一次,避免持久化成吸附前的坐标。
+                    recordCurrentOrientationPosition(params);
                     reportOverlayPosition(params);
                     cancel();
                     if (mTrayAnimationTimer != null) {
